@@ -60,6 +60,11 @@ karabiner() {
     | .to[] | .shell_command // empty' "$HOME/.config/karabiner/karabiner.json" | head -1
 }
 
+# The one place a key goes to a pane, so a rename of Herdr's key command is a one-line change.
+pane_key() {
+  quietly "$ui" do terminal.press "$(jq -cn --arg t "$1" --arg k "$2" '{terminal: $t, key: $k}')"
+}
+
 quietly() {
   local out
   out=$("$@" 2>&1) || { say_log "$out"; return 1; }
@@ -80,11 +85,16 @@ case ${1:-} in
     ;;
   fail) notify "$2" ;;
   note) say_log "$2" ;;
-  ends-in-chord) [[ $(printf %s "$2" | "$here/phrase" | tr '\0' '\n' | tail -1) == k* ]] ;;
+  ends-in-chord) [[ $(printf %s "$(cat "$state/held" 2>/dev/null) $2" | "$here/phrase" | tr '\0' '\n' | tail -1) == [kc]* ]] ;;
   type)
     target=$(focused)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
     say_log "$target ($3, ${4}s after quiet): ${2//$'\n'/\\n}"
+    phrase=$2
+    if [[ -f $state/held ]]; then
+      phrase="$(<"$state/held") $phrase"
+      rm "$state/held"
+    fi
     typed=
     while IFS= read -r -d '' piece; do
       if [[ $piece == t* ]]; then
@@ -96,11 +106,20 @@ case ${1:-} in
         typed=$line
         continue
       fi
+      if [[ $piece == h* ]]; then
+        say_log "holding '${piece#h}' for the next phrase"
+        printf %s "${piece#h}" >"$state/held"
+        continue
+      fi
       [[ -z $typed ]] || shown "$target" "$typed" || { notify "Typed words never showed in $target, nothing pressed after them"; break; }
       typed=
       rm -f "$state/open"
       if [[ $piece == n ]]; then
-        quietly "$ui" do terminal.press "$(jq -cn --arg t "$target" '{terminal: $t, key: "enter"}')" || notify "Could not press Enter in $target"
+        pane_key "$target" enter || notify "Could not press Enter in $target"
+      elif [[ $piece == c ]]; then
+        # Claude Code's chat:clearInput.
+        say_log "clear $target"
+        pane_key "$target" ctrl-l || notify "Could not clear $target"
       elif [[ $piece == a* ]]; then
         found=$("$here/app" "${piece#a}")
         if [[ -n $found ]]; then
@@ -123,7 +142,7 @@ case ${1:-} in
         target=$(focused)
         [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
       fi
-    done < <(printf %s "$2" | "$here/phrase")
+    done < <(printf %s "$phrase" | "$here/phrase")
     ;;
   *) echo "usage: mouthpiece toggle" >&2; exit 2 ;;
 esac
