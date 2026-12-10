@@ -1,6 +1,6 @@
 # mouthpiece
 
-Hands free dictation into a [Herdr](https://herdr.dev) pane on macOS 26. Press Hyper+M and talk. Each phrase is typed into whichever Herdr pane is focused, even while another app is in front, and saying "new line" presses Enter. Saying "chord" followed by a key combination presses it in whichever app is focused. Press Hyper+M again to stop.
+Hands free dictation into a [Herdr](https://herdr.dev) pane on macOS 26. Press Hyper+M and talk. Each phrase is typed into whichever Herdr pane is focused, even while another app is in front, and saying "new line" presses Enter. Saying "chord" followed by a key combination presses it in whichever app is focused. Press Hyper+M again to stop; it also stops by itself, with a notification, after 15 minutes without hearing any words.
 
 Transcription is Apple's on-device `DictationTranscriber` (the model behind system dictation), so it's free, offline and runs on the Neural Engine.
 

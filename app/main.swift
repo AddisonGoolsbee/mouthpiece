@@ -180,6 +180,9 @@ var trailing: [Substring]?
 var speaking: Substring?
 var pressed = 0
 var checked = ""
+// Listening stops by itself after this long without the model hearing any words, as if Hyper+M were pressed.
+let idleLimit = 15.0 * 60
+var heardWords = Date()
 var noise = -70.0
 var loud = Date()
 
@@ -240,6 +243,7 @@ func start() async throws {
   Task { @MainActor in
     do {
       for try await result in transcriber.results {
+        if !String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { heardWords = Date() }
         let lines = String(result.text.characters).split(separator: "\n", omittingEmptySubsequences: false)
         let breaks = lines.count - 1
         let scores = result.text.runs.compactMap { $0[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] }
@@ -270,7 +274,8 @@ func start() async throws {
   }
   try await speech.start(inputSequence: stream)
   try record(format, continuation)
-  let timer = Timer(timeInterval: 0.05, repeats: true) { _ in newlineCheck(); chordCheck() }
+  heardWords = Date()
+  let timer = Timer(timeInterval: 0.05, repeats: true) { _ in newlineCheck(); chordCheck(); idleCheck() }
   RunLoop.main.add(timer, forMode: .common)
   ticks = timer
 }
@@ -299,6 +304,14 @@ func record(_ format: AVAudioFormat, _ continuation: AsyncStream<AnalyzerInput>.
   }
   status = AudioQueueStart(queue, nil)
   guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+}
+
+func idleCheck() {
+  guard listening, Date().timeIntervalSince(heardWords) >= idleLimit else { return }
+  listening = false
+  try? FileManager.default.removeItem(at: state.appendingPathComponent("listening"))
+  fail("Stopped listening after \(Int(idleLimit / 60)) minutes without hearing any words")
+  then("could not stop cleanly") { try await stop() }
 }
 
 func newlineCheck() {
