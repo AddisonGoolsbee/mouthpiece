@@ -1,0 +1,8 @@
+#!/bin/bash
+# Runs the tests before every commit, and typechecks the app when its source is staged.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if git diff --cached --name-only | grep -q '^app/'; then
+  swiftc -swift-version 5 -typecheck -F /System/Library/PrivateFrameworks app/main.swift
+fi
+test/run

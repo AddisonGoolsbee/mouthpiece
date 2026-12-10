@@ -1,0 +1,209 @@
+#!/bin/bash
+# Fast checks for every Mouthpiece feature. Each new feature adds a case here. `mouthpiece type` runs end to end against
+# a fake home whose herdr-ui, hc and Mouthpiece.app are stubs that record what they were asked to do, so nothing reaches
+# a real pane. The Herdr contract and app binary checks talk to the real ones read-only, and only where they exist.
+set -uo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+real_home=$HOME
+T=$(mktemp -d)
+trap 'rm -rf "${T:?}"' EXIT
+pass=0
+fails=0
+
+check() {
+  if [[ $2 == "$3" ]]; then
+    pass=$((pass + 1))
+  else
+    fails=$((fails + 1))
+    printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$1" "$2" "$3"
+  fi
+}
+
+# ---- fake home
+H=$T/home
+mkdir -p "$H/agent-config/bin" "$H/.local/bin" "$H/Applications/Mouthpiece.app/Contents/MacOS" "$H/.config/karabiner" \
+  "$H/Library/Logs" "$H/Library/LaunchAgents" "$T/bin" "$T/apps"
+cat >"$H/agent-config/bin/herdr-ui" <<'EOF'
+#!/bin/bash
+case $1 in
+  status) echo '{"focused_pane":"p1"}' ;;
+  ls) echo '{"spaces":[{"tabs":[{"terminals":[{"pane":"p1","terminal":"t1"}]}]}]}' ;;
+  do)
+    [[ $(jq -r .terminal <<<"$3") == t1 ]] || echo "wrong terminal:$3" >>"$HOME/actions"
+    case $2 in
+      terminal.type)
+        text=$(jq -r .text <<<"$3")
+        echo "type:$text" >>"$HOME/actions"
+        printf %s "$text" >>"$HOME/prompt" ;;
+      terminal.send_key)
+        key=$(jq -r .keys <<<"$3")
+        echo "key:$key" >>"$HOME/actions"
+        case $key in
+          enter) [[ -f $HOME/stuck ]] || : >"$HOME/prompt" ;;
+          ctrl-u) perl -0pi -e 's/[^\n]*\z//' "$HOME/prompt" ;;
+          backspace) perl -0pi -e 's/(?:\n|.)\z//s' "$HOME/prompt" ;;
+        esac ;;
+      *) echo "unknown herdr command:$2" >>"$HOME/actions"; exit 1 ;;
+    esac
+    echo '{"ok": true}' ;;
+esac
+EOF
+cat >"$H/.local/bin/hc" <<'EOF'
+#!/bin/bash
+rule=$(printf '─%.0s' $(seq 40))
+printf 'transcript\n%s\n❯ ' "$rule"
+sed '2,$s/^/  /' "$HOME/prompt"
+printf '\n%s\n  status\n' "$rule"
+EOF
+printf '#!/bin/bash\necho "$1:$2" >>"$HOME/actions"\n' >"$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece"
+printf '#!/bin/bash\necho "open:$*" >>"$HOME/actions"\n' >"$T/bin/open"
+printf '#!/bin/bash\necho "notify:${@: -1}" >>"$HOME/actions"\n' >"$T/bin/osascript"
+chmod +x "$H/agent-config/bin/herdr-ui" "$H/.local/bin/hc" "$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece" "$T/bin/"*
+cat >"$H/.config/karabiner/karabiner.json" <<'EOF'
+{"profiles": [{"selected": true, "complex_modifications": {"rules": [{"manipulators": [{"from": {"key_code": "g",
+  "modifiers": {"mandatory": ["command", "control", "option", "shift"]}},
+  "to": [{"shell_command": "echo karabiner:g >>\"$HOME/actions\""}]}]}]}}]}
+EOF
+echo '<string>/x/Mouthpiece.app/Contents/MacOS/mouthpiece</string>' >"$H/Library/LaunchAgents/agent.plist"
+for name in Herdr "Google Chrome" "Visual Studio Code" "System Settings" Claude "Keep Talking and Nobody Explodes" \
+  Anaconda-Navigator noTunes Obsidian Mouthpiece; do mkdir -p "$T/apps/$name.app"; done
+
+fake() { HOME=$H PATH=$T/bin:$PATH MOUTHPIECE_APP_DIRS=$T/apps "$@"; }
+
+# ---- bin/phrase: input (\n is a line break, ^ a pressed chord marker) => pieces (| between, ^ for a marker)
+while IFS=$'\t' read -r input want; do
+  [[ -z $input || $input == \#* ]] && continue
+  got=$(printf '%b' "${input//^/\\001}" | "$repo/bin/phrase" | tr '\0\001' '|^')
+  check "phrase '$input'" "$want" "${got%|}"
+done <<'EOF'
+Fix the tests	tFix the tests
+Fix the tests new line	tFix the tests|n
+Fix it.\n	tFix it.|n
+do this new line and that	tdo this|n|t and that
+Chord command shift left.	kcmd-shift-left
+Court command shift left	kcmd-shift-left
+Cord, command accent	kcmd-`
+chord command back tick	kcmd-`
+chord command grave	kcmd-`
+Chord command comma	kcmd-,
+Chord command.	kcmd-.
+chord hyper m	khyper-m
+Cord hyperspace	khyper-space
+chord commandleft	kcmd-left
+Chord. Command T.	kcmd-t
+Chord command plus	kcmd-=
+chord command, shift, left, then fix it	kcmd-shift-left|t then fix it
+Fix the tests. Chord, control C	tFix the tests. |kctrl-c
+chord progression is nice	tchord progression is nice
+the court case was long	tthe court case was long
+court shifty	tcourt shifty
+I like that chord.	tI like that chord.
+chord .	tchord .
+Chord go to her.	aher
+chord goto visual studio code. Then search	avisual studio code|t Then search
+chord clear	c
+Fix it. Court clear.	tFix it. |c
+Cord monitor one	m1
+chord monitor 2.	m2
+Cord laptop	mlaptop
+chord monitor ten	tchord monitor ten
+Cord command shift	hCord command shift
+Cord go to	hCord go to
+chord monitor	hchord monitor
+^ chord command grave
+^ chord command grave then more	t then more
+^^^ chord command grave
+^Cord command	h^Cord command
+EOF
+
+# ---- bin/app: spoken name => app, against fixture folders
+while IFS=$'\t' read -r said want; do
+  got=$(fake "$repo/bin/app" "$said" | cut -f1)
+  check "app '$said'" "$want" "$got"
+done <<'EOF'
+her	Herdr
+herder	Herdr
+chrome	Google Chrome
+the chrome	Google Chrome
+VS code	Visual Studio Code
+settings	System Settings
+cloud	Claude
+nod
+banana
+notion
+mouthpiece
+EOF
+
+# ---- mouthpiece type, end to end: phrases (one per line, \n a line break, ^ a pressed chord marker) => actions. The
+# cases run in parallel, each in its own copy of the fake home, since each waits out real Enter and chord pauses.
+names=()
+wants=()
+# name, want, phrases, starting prompt, "stuck" for a prompt that ignores Enter, and a command whose output is checked
+# instead of the actions.
+type_case() {
+  local n=${#names[@]}
+  names+=("$1")
+  wants+=("$2")
+  (
+    H=$T/case$n
+    cp -R "$T/home" "$H"
+    printf '%b' "${4:-}" >"$H/prompt"
+    [[ ${5:-} == stuck ]] && touch "$H/stuck"
+    while IFS= read -r phrase; do
+      printf -v text '%b' "${phrase//^/\\001}"
+      fake "$repo/bin/mouthpiece" type "$text" 1.00 0.1
+    done <<<"$3"
+    if [[ -n ${6:-} ]]; then eval "$6"; else paste -sd'|' "$H/actions" 2>/dev/null; fi >"$T/out$n"
+  ) &
+}
+type_case "type text" "type:Fix the tests" 'Fix the tests'
+type_case "spoken new line" "type:Fix the tests|key:enter" 'Fix the tests new line'
+type_case "model line break at the end" "type:Fix it.|key:enter" 'Fix it.\n'
+type_case "line break alone" "key:enter" '\n'
+type_case "phrases join with a space" "type:hello|type: world" $'hello\nworld'
+type_case "no space after Enter" "type:one.|key:enter|type:two." $'one.\\n\ntwo.'
+type_case "chord then words" "press:cmd-shift-left|type:then push" 'Chord command shift left, then push'
+type_case "chord held across phrases" "press:cmd-shift-right" $'Cord command \nshift, right?'
+type_case "Karabiner rule" "karabiner:g" 'chord hyper g'
+type_case "pressed chord not pressed again" "" '^ chord command grave'
+type_case "go to" "open:$T/apps/Herdr.app" 'chord go to her'
+type_case "go to unknown app" "notify:No app sounds like banana" 'chord go to banana'
+type_case "monitor" "monitor:2" 'chord monitor two'
+type_case "laptop" "monitor:laptop" 'Cord laptop.'
+type_case "clear empties the prompt, no notification" "|0" 'court clear' 'one\ntwo\nthree' '' 'printf "%s|%s" "$(cat "$H/prompt")" "$(grep -c notify "$H/actions")"'
+type_case "unsent Enter is logged" "1" 'hello new line' '' stuck 'grep -c "Enter left the prompt unsent" "$H/Library/Logs/mouthpiece.log"'
+wait
+for i in "${!names[@]}"; do check "${names[$i]}" "${wants[$i]}" "$(cat "$T/out$i")"; done
+
+# ---- ends-in-chord, which the app asks before pressing a chord early
+for spec in "y|chord command shift left" "y|Fix it. Cord control c" "y|court clear" "y|chord monitor one" "n|cord command" \
+  "n|cord go to chrome" "n|^ chord command grave" "n|^^ chord command grave"; do
+  text=$(printf '%b' "${spec#*|}" | sed $'s/\\^/\001/g')
+  fake "$repo/bin/mouthpiece" ends-in-chord "$text" && got=y || got=n
+  check "ends-in-chord '${spec#*|}'" "${spec%%|*}" "$got"
+done
+
+# ---- Herdr's commands as Mouthpiece calls them (Enter broke when terminal.press became terminal.send_key)
+ui=$real_home/agent-config/bin/herdr-ui
+if [[ -x $ui ]] && commands=$(HOME=$real_home "$ui" commands 2>/dev/null); then
+  args() { jq -c --arg n "$1" '[.[] | select(.name == $n) | .args[].name] | sort' <<<"$commands"; }
+  check "herdr terminal.type args" '["terminal","text"]' "$(args terminal.type)"
+  check "herdr terminal.send_key args" '["keys","terminal"]' "$(args terminal.send_key)"
+  check "herdr status has focused_pane" "true" "$(HOME=$real_home "$ui" status | jq 'has("focused_pane")')"
+  check "herdr ls has terminals" "true" "$(HOME=$real_home "$ui" ls | jq '[.spaces[].tabs[].terminals[] | has("pane") and has("terminal")] | all')"
+else
+  echo "skipped Herdr checks: no herdr-ui here"
+fi
+
+# ---- the built app's argument checks (none of these press or focus anything)
+bin=$real_home/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece
+if [[ -x $bin ]]; then
+  check "press unknown key" "no key named nokey" "$("$bin" press cmd-nokey 2>&1)"
+  check "press unknown modifier" "no modifier named bogus" "$("$bin" press bogus-a 2>&1)"
+  check "monitor out of range" "there is no monitor 9" "$("$bin" monitor 9 2>&1 | cut -d';' -f1)"
+else
+  echo "skipped app binary checks: Mouthpiece.app is not built"
+fi
+
+echo "$pass passed, $fails failed"
+((fails == 0))

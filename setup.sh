@@ -8,6 +8,7 @@ plist="$HOME/Library/LaunchAgents/$label.plist"
 stamp="$HOME/.cache/mouthpiece/app-source.sha"
 mkdir -p "$HOME/.local/bin" "${plist:h}" "${stamp:h}"
 ln -sfn "$here/bin/mouthpiece" "$HOME/.local/bin/mouthpiece"
+git -C "$here" config core.hooksPath .githooks
 agent=$(sed "s|{HOME}|$HOME|g" "$here/launchd/$label.plist")
 if [[ ! -f $plist || $(<$plist) != $agent ]]; then
   print -r -- $agent > "$plist"

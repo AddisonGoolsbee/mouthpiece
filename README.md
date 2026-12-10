@@ -27,6 +27,10 @@ Karabiner only sees the physical keyboard, so a posted chord never reaches its r
 - `launchd/com.adgoolsb.mouthpiece.plist`: the LaunchAgent, with `{HOME}` filled in by setup.
 - `setup.sh`: idempotent install. Links `~/.local/bin/mouthpiece`, installs the LaunchAgent, and rebuilds the app when its source changes.
 
+### Tests
+
+`test/run` checks every feature in about 6 seconds: the phrase parser against a table of transcripts (including ones that broke before), app name matching against fixture folders, and `mouthpiece type` end to end against a fake home whose Herdr, `hc` and app binary are stubs that record what they were asked to do. It also checks, read-only, that the running Herdr still has `terminal.type` and `terminal.send_key` with the arguments Mouthpiece passes, and the built app's argument errors. The pre-commit hook (`.githooks`, set by `setup.sh`) runs it, and typechecks the app when `app/` is staged. Every new feature adds a case.
+
 ### Setup
 
 ```
