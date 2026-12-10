@@ -1,0 +1,168 @@
+import AVFoundation
+import AppKit
+import Speech
+
+let state = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/voice")
+try! FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+try! String(getpid()).write(to: state.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+try? FileManager.default.removeItem(at: state.appendingPathComponent("listening"))
+let cli = CommandLine.arguments[1]
+let engine = AVAudioEngine()
+let work = DispatchQueue(label: "voice.work")
+var listening = false
+var feed: AsyncStream<AnalyzerInput>.Continuation?
+var analyzer: SpeechAnalyzer?
+
+// Phrases are typed in order. Apple's on-device dictation model turns a spoken "new line" into a line break, which
+// `voice type` sends as Enter. The log shows how long after the mic went quiet each one was handed over.
+func type(_ text: String, _ confidence: Double) {
+  let lag = Date().timeIntervalSince(loud)
+  work.async {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: cli)
+    task.arguments = ["type", text, String(format: "%.2f", confidence), String(format: "%.1f", lag)]
+    try! task.run()
+    task.waitUntilExit()
+  }
+}
+
+func fail(_ message: String) {
+  work.async {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: cli)
+    task.arguments = ["fail", message]
+    try! task.run()
+  }
+}
+
+// A spoken "new line" shows up as a line break in the model's in-progress words, often a second before it finalizes them.
+// Lines are typed from the in-progress words as soon as a line break is settled: followed by more words, or at the end
+// with the mic quiet for a moment after it, since the model can still turn a trailing "new line" back into words. The
+// final result then skips the lines already typed. Forcing the model to finalize instead garbled the words after it.
+let quiet = 0.4
+var sent = 0
+var trailing: [Substring]?
+var noise = -70.0
+var loud = Date()
+
+func heard(_ buffer: AVAudioPCMBuffer) {
+  guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+  var sum: Float = 0
+  for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+  let db = max(10 * log10(Double(sum / Float(buffer.frameLength)) + 1e-10), -70)
+  DispatchQueue.main.async {
+    noise = db < noise ? db : noise + 0.05
+    if db > noise + 15 { loud = Date() }
+  }
+}
+
+func start() async throws {
+  let transcriber = DictationTranscriber(locale: Locale(identifier: "en-US"), contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence])
+  if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+    try await install.downloadAndInstall()
+  }
+  let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: .medium), reportResults: false)
+  let mic = engine.inputNode.outputFormat(forBus: 0)
+  guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber, detector], considering: mic),
+        let converter = AVAudioConverter(from: mic, to: format) else { throw CocoaError(.featureUnsupported) }
+  let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+  let speech = SpeechAnalyzer(modules: [transcriber, detector])
+  feed = continuation
+  analyzer = speech
+  sent = 0
+  trailing = nil
+  Task { @MainActor in
+    do {
+      for try await result in transcriber.results {
+        let lines = String(result.text.characters).split(separator: "\n", omittingEmptySubsequences: false)
+        let breaks = lines.count - 1
+        let scores = result.text.runs.compactMap { $0[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] }
+        if result.isFinal {
+          trailing = nil
+          if sent > breaks {
+            sent -= breaks
+          } else {
+            let rest = lines[sent...].joined(separator: "\n")
+            sent = 0
+            if !rest.isEmpty { type(rest, scores.min() ?? 0) }
+          }
+        } else {
+          let settled = lines[breaks].isEmpty ? breaks - 1 : breaks
+          if settled > sent {
+            type(lines[sent..<settled].map { $0 + "\n" }.joined(), scores.min() ?? 0)
+            sent = settled
+          }
+          trailing = lines[breaks].isEmpty && breaks > sent ? lines : nil
+        }
+      }
+    } catch {
+      fail("transcriber stopped: \(error.localizedDescription)")
+    }
+  }
+  try await speech.start(inputSequence: stream)
+  engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: mic) { buffer, _ in
+    heard(buffer)
+    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / mic.sampleRate) + 1
+    guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+    var used = false
+    converter.convert(to: out, error: nil) { _, status in
+      if used {
+        status.pointee = .noDataNow
+        return nil
+      }
+      used = true
+      status.pointee = .haveData
+      return buffer
+    }
+    continuation.yield(AnalyzerInput(buffer: out))
+  }
+  engine.prepare()
+  try engine.start()
+}
+
+func newlineCheck() {
+  guard let lines = trailing, Date().timeIntervalSince(loud) >= quiet else { return }
+  trailing = nil
+  type(lines[sent..<(lines.count - 1)].map { $0 + "\n" }.joined(), 1)
+  sent = lines.count - 1
+}
+
+func stop() async throws {
+  engine.inputNode.removeTap(onBus: 0)
+  engine.stop()
+  feed?.finish()
+  feed = nil
+  try await analyzer?.finalizeAndFinishThroughEndOfInput()
+  analyzer = nil
+}
+
+// Starts and stops run one after another. A quick on, off, on used to begin a second start before the first finished,
+// and installing the mic tap twice crashed the app.
+var lifecycle = Task<Void, Never> {}
+func then(_ failure: String, _ step: @escaping @MainActor () async throws -> Void) {
+  let previous = lifecycle
+  lifecycle = Task { @MainActor in
+    await previous.value
+    do { try await step() } catch { fail("\(failure): \(error.localizedDescription)") }
+  }
+}
+
+AVCaptureDevice.requestAccess(for: .audio) { _ in }
+signal(SIGUSR1, SIG_IGN)
+signal(SIGUSR2, SIG_IGN)
+let onStart = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+onStart.setEventHandler {
+  guard !listening else { return }
+  listening = true
+  then("could not start listening") { try await start() }
+}
+onStart.resume()
+let onStop = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main)
+onStop.setEventHandler {
+  guard listening else { return }
+  listening = false
+  then("could not stop cleanly") { try await stop() }
+}
+onStop.resume()
+Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in newlineCheck() }
+RunLoop.main.run()
