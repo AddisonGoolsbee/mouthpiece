@@ -6,6 +6,14 @@ use strict;
 use warnings;
 use List::Util qw(max min);
 
+# `app --among focus,nod,awake WORDS` prints the closest of those names instead, matched more loosely, since there are
+# only a few to tell apart.
+my @among;
+if (@ARGV && $ARGV[0] eq '--among') {
+  shift;
+  @among = split /,/, shift;
+}
+
 my $home = $ENV{HOME};
 my %background;
 for my $agent (glob "$home/Library/LaunchAgents/*.plist") {
@@ -17,7 +25,7 @@ my %apps;
 # MOUTHPIECE_APP_DIRS (colon separated) replaces the folders searched, for the tests.
 my @dirs = defined $ENV{MOUTHPIECE_APP_DIRS} ? split /:/, $ENV{MOUTHPIECE_APP_DIRS}
   : ('/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities', "$home/Applications", '/System/Library/CoreServices');
-for my $dir (@dirs) {
+for my $dir (@among ? () : @dirs) {
   for my $path (glob "'$dir'/*.app") {
     my ($name) = $path =~ m{([^/]+)\.app$};
     next if $background{$name} || $dir eq '/System/Library/CoreServices' && $name ne 'Finder';
@@ -63,8 +71,12 @@ sub score {
 my $said = join '', grep { length } split /[^a-z0-9]+/, lc(join ' ', @ARGV) =~ s/^\W*(?:the|an?|my)\b//r;
 exit unless length $said;
 my ($best, $score) = ('', 0);
-for my $name (sort { length $a <=> length $b || $a cmp $b } keys %apps) {
+for my $name (@among ? @among : sort { length $a <=> length $b || $a cmp $b } keys %apps) {
   my $s = score($said, $name);
   ($best, $score) = ($name, $s) if $s > $score;
 }
-print "$best\t$apps{$best}\n" if $score >= 0.85;
+if (@among) {
+  print "$best\n" if $score >= 0.75;
+} else {
+  print "$best\t$apps{$best}\n" if $score >= 0.85;
+}

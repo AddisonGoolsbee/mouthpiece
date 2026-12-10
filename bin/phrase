@@ -1,7 +1,8 @@
 #!/usr/bin/perl
 # Splits a dictated phrase into pieces for `mouthpiece type`, each ended by a NUL: "t" and text to type, "n" for Enter
 # in the pane, "k" and a key combination such as cmd-shift-left for whichever app is focused, "a" and the spoken name
-# of an app to switch to, "c" to clear the pane's unsent prompt, "m" and a monitor number to focus, or "h" and an unfinished chord at the end of the
+# of an app to switch to, "c" to clear the pane's unsent prompt, "m" and a monitor number to focus, "g" and the spoken
+# name of something to toggle ("chord toggle nod"), or "h" and an unfinished chord at the end of the
 # phrase, which the model sometimes finalizes apart from its key, to put in front of the next phrase. A combination is
 # "chord" (or "cord" or "court", as the model often hears it) followed by any modifiers and exactly one key; "chord go
 # to" is followed by an app name up to the next punctuation. Anything else after "chord" stays text, so a misheard chord
@@ -39,8 +40,8 @@ my $sym = qr{[,./;'=\[\]`\\-]};
 # The model sometimes glues a modifier to its key ("Cord hyperspace"), so a modifier may run straight into a key name
 # of three letters or more.
 my $glued = qr/(?:$sep|(?<=[a-z]))/i;
-my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|$sep(?<monitor>laptop)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
-my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:${sep}go[\s-]*to\b|${sep}monitor\b)?[\s,]*\z/i;
+my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|${sep}toggle\b[\s,:]*(?<toggle>[^.,!?;\n]*[^\s.,!?;\n])|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|$sep(?<monitor>laptop)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
+my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:${sep}go[\s-]*to\b|${sep}monitor\b|${sep}toggle\b)?[\s,]*\z/i;
 
 local $/;
 my $s = <STDIN>;
@@ -65,6 +66,8 @@ while ($s =~ /$chord/g) {
   text(substr $s, $at, $start - $at);
   if (defined $got{app}) {
     push @out, "a$got{app}";
+  } elsif (defined $got{toggle}) {
+    push @out, "g$got{toggle}";
   } elsif (defined $got{clear}) {
     push @out, "c";
   } elsif (defined $got{monitor}) {

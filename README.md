@@ -4,6 +4,12 @@ Hands free dictation into a [Herdr](https://herdr.dev) pane on macOS 26. Press H
 
 Transcription is Apple's on-device `DictationTranscriber` (the model behind system dictation), so it's free, offline and runs on the Neural Engine.
 
+### Modes and the menu bar
+
+In Herdr mode (the default) phrases go to the pane Herdr has focused. In focus mode they're typed into whichever app is focused, like a keyboard, so dictation works in Messages or Chrome. "chord toggle focus" (or "chord toggle herdr") switches; the menu bar icon shows a terminal in Herdr mode and a keyboard in focus mode, greyed out while not listening, and its menu starts and stops listening and picks the mode.
+
+"chord toggle nod" pauses or resumes nod, and "chord toggle awake" turns the awake tool on or off. Toggle names match loosely ("not" finds nod).
+
 ### Chords
 
 "chord command shift left" presses Cmd+Shift+Left. "chord" (or "cord" or "court", as the model often hears it) takes any of command, shift, control, option, function and hyper (all four of command, control, option and shift), then exactly one key: a letter, a digit, F1 to F12, enter, escape, tab, space, delete, forward delete, home, end, page up, page down, an arrow, or a punctuation key by name (comma, period, slash, backslash, semicolon, quote, minus, equals, left bracket, right bracket, and backtick, which also answers to accent and tick). A chord at the end of what you're saying is pressed as soon as you pause, from the model's in-progress words, without waiting for it to finalize. Words after the key are typed as usual, into the pane Herdr has focused after the chord. If the words after "chord" aren't a combination, they're all typed as text, so a misheard chord never presses anything.

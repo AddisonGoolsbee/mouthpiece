@@ -1,8 +1,9 @@
 #!/bin/bash
 # Mouthpiece: voice into Herdr. Hyper+M runs `mouthpiece toggle`: it starts or stops listening. Mouthpiece.app
 # transcribes with Apple's on-device dictation model, and each finished phrase is typed without Enter into whichever
-# pane Herdr has focused, even while another app is in front. Saying "new line" presses Enter, and "chord" with a key
-# combination presses it in whichever app is focused.
+# pane Herdr has focused, even while another app is in front. In focus mode (`chord toggle focus`, kept in
+# state/mode) it's typed into the focused app instead, like a keyboard. Saying "new line" presses Enter, and "chord"
+# with a key combination presses it in whichever app is focused.
 set -uo pipefail
 here=$(dirname "$(realpath "$0")")
 state=$HOME/.local/state/mouthpiece
@@ -60,6 +61,23 @@ karabiner() {
     | .to[] | .shell_command // empty' "$HOME/.config/karabiner/karabiner.json" | head -1
 }
 
+# Text and keys go to a Herdr pane, or to the focused app when the target is "focus".
+put_text() {
+  if [[ $1 == focus ]]; then
+    quietly "$app" text "$2"
+  else
+    quietly "$ui" do terminal.type "$(jq -cn --arg t "$1" --arg x "$2" '{terminal: $t, text: $x}')"
+  fi
+}
+
+put_key() {
+  if [[ $1 == focus ]]; then quietly "$app" press "$2"; else pane_key "$1" "$2"; fi
+}
+
+where() {
+  if [[ -f $state/mode ]]; then echo focus; else focused; fi
+}
+
 # The one place a key goes to a pane, so a rename of Herdr's key command is a one-line change.
 pane_key() {
   quietly "$ui" do terminal.send_key "$(jq -cn --arg t "$1" --arg k "$2" '{terminal: $t, keys: $k}')"
@@ -105,7 +123,7 @@ quietly() {
 # A chord can move Herdr's focus (cmd-shift-left, or cmd-` to another window), and Herdr reports it a moment later, so
 # when more pieces follow, this waits up to 0.5 s for the focused pane to change and sends the rest there.
 follow() {
-  ((i + 1 < ${#pieces[@]})) || return 0
+  ((i + 1 < ${#pieces[@]})) && [[ $target != focus ]] || return 0
   local was=$target
   for _ in $(seq 10); do
     perl -e 'select(undef, undef, undef, 0.05)'
@@ -136,7 +154,7 @@ case ${1:-} in
     [[ $(tail -1 <<<"$pieces") == [kcm]* ]] && grep -c '^[kcm]' <<<"$pieces"
     ;;
   type)
-    target=$(focused)
+    target=$(where)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
     logged=${2//$'\n'/\\n}
     say_log "$target ($3, ${4}s after quiet): ${logged//$'\001'/[pressed] }"
@@ -153,7 +171,7 @@ case ${1:-} in
         line=$(sed -E 's/^[[:space:],.;:…]+//; s/ +$//' <<<"${piece#t}")
         [[ -n $line && ! $line =~ ^[[:punct:][:space:]]*$ ]] || continue
         [[ $(cat "$state/open" 2>/dev/null) == "$target" ]] && line=" $line"
-        quietly "$ui" do terminal.type "$(jq -cn --arg t "$target" --arg x "$line" '{terminal: $t, text: $x}')" || notify "Could not type into $target, see $log"
+        put_text "$target" "$line" || notify "Could not type into $target, see $log"
         echo "$target" >"$state/open"
         typed=$line
         continue
@@ -163,17 +181,39 @@ case ${1:-} in
         printf %s "${piece#h}" >"$state/held"
         continue
       fi
-      [[ -z $typed ]] || shown "$target" "$typed" || { notify "Typed words never showed in $target, nothing pressed after them"; break; }
+      [[ -z $typed || $target == focus ]] || shown "$target" "$typed" || { notify "Typed words never showed in $target, nothing pressed after them"; break; }
       typed=
       rm -f "$state/open"
       if [[ $piece == n ]]; then
-        pane_key "$target" enter || notify "Could not press Enter in $target"
-        perl -e 'select(undef, undef, undef, 0.3)'
-        box=$(prompt_box "$target")
-        [[ -z $box || $box =~ ^❯[[:space:]]*$ || $box == *"Press up to edit queued"* ]] || say_log "Enter left the prompt unsent: ${box//$'\n'/ | }"
+        put_key "$target" enter || notify "Could not press Enter in $target"
+        if [[ $target != focus ]]; then
+          perl -e 'select(undef, undef, undef, 0.3)'
+          box=$(prompt_box "$target")
+          [[ -z $box || $box =~ ^❯[[:space:]]*$ || $box == *"Press up to edit queued"* ]] || say_log "Enter left the prompt unsent: ${box//$'\n'/ | }"
+        fi
       elif [[ $piece == c ]]; then
         say_log "clear $target"
-        clear_prompt "$target" || notify "Could not clear the prompt in $target"
+        if [[ $target == focus ]]; then
+          put_key focus cmd-a && put_key focus delete || notify "Could not clear the focused text"
+        else
+          clear_prompt "$target" || notify "Could not clear the prompt in $target"
+        fi
+      elif [[ $piece == g* ]]; then
+        thing=$("$here/app" --among focus,herdr,nod,awake "${piece#g}")
+        say_log "toggle ${piece#g}: ${thing:-nothing}"
+        case $thing in
+          focus | herdr)
+            if [[ -f $state/mode ]]; then rm "$state/mode"; else echo focus >"$state/mode"; fi
+            target=$(where)
+            [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
+            ;;
+          nod) quietly "$HOME/.local/bin/nod" toggle || notify "Could not toggle nod, see $log" ;;
+          awake)
+            if [[ -f $HOME/.local/state/awake ]]; then turn=off; else turn=on; fi
+            quietly "$HOME/.local/bin/awake" "$turn" || notify "Could not turn awake $turn, see $log"
+            ;;
+          *) notify "Nothing to toggle called ${piece#g}" ;;
+        esac
       elif [[ $piece == m* ]]; then
         say_log "monitor ${piece#m}"
         quietly "$app" monitor "${piece#m}" || notify "Could not focus monitor ${piece#m}, see $log"

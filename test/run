@@ -22,8 +22,10 @@ check() {
 # ---- fake home
 H=$T/home
 mkdir -p "$H/agent-config/bin" "$H/.local/bin" "$H/Applications/Mouthpiece.app/Contents/MacOS" "$H/.config/karabiner" \
-  "$H/Library/Logs" "$H/Library/LaunchAgents" "$T/bin" "$T/apps"
-cat >"$H/agent-config/bin/herdr-ui" <<'EOF'
+  "$H/Library/Logs" "$H/Library/LaunchAgents" "$T/bin" "$T/apps" "$T/stub"
+# The stubs live once in $T/stub and each case's home links to them: macOS checks a new executable file the first time it
+# runs, one at a time, and copying them into every case made the parallel cases wait on each other for seconds.
+cat >"$T/stub/herdr-ui" <<'EOF'
 #!/bin/bash
 focus=$(cat "$HOME/focus" 2>/dev/null || echo t1)
 case $1 in
@@ -49,7 +51,7 @@ case $1 in
     echo '{"ok": true}' ;;
 esac
 EOF
-cat >"$H/.local/bin/hc" <<'EOF'
+cat >"$T/stub/hc" <<'EOF'
 #!/bin/bash
 rule=$(printf '─%.0s' $(seq 40))
 printf 'transcript\n%s\n❯ ' "$rule"
@@ -58,10 +60,17 @@ if [[ -s $HOME/prompt ]]; then sed '2,$s/^/  /' "$HOME/prompt"; else cat "$HOME/
 printf '\n%s\n  status\n' "$rule"
 EOF
 # A chord can move Herdr's focus, which Herdr reports a moment later; a case writes the new terminal to move-focus.
-printf '#!/bin/bash\necho "$1:$2" >>"$HOME/actions"\n[[ -f $HOME/move-focus ]] && { sleep 0.2; mv "$HOME/move-focus" "$HOME/focus"; } &\nexit 0\n' >"$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece"
+printf '#!/bin/bash\necho "$1:$2" >>"$HOME/actions"\n[[ -f $HOME/move-focus ]] && { sleep 0.2; mv "$HOME/move-focus" "$HOME/focus"; } &\nexit 0\n' >"$T/stub/app"
 printf '#!/bin/bash\necho "open:$*" >>"$HOME/actions"\n' >"$T/bin/open"
+printf '#!/bin/bash\necho "nod:$1" >>"$HOME/actions"\n' >"$T/stub/nod"
+printf '#!/bin/bash\necho "awake:$1" >>"$HOME/actions"\n' >"$T/stub/awake"
 printf '#!/bin/bash\necho "notify:${@: -1}" >>"$HOME/actions"\n' >"$T/bin/osascript"
-chmod +x "$H/agent-config/bin/herdr-ui" "$H/.local/bin/hc" "$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece" "$T/bin/"*
+chmod +x "$T/stub/"* "$T/bin/"*
+ln -s "$T/stub/herdr-ui" "$H/agent-config/bin/herdr-ui"
+ln -s "$T/stub/hc" "$H/.local/bin/hc"
+ln -s "$T/stub/nod" "$H/.local/bin/nod"
+ln -s "$T/stub/awake" "$H/.local/bin/awake"
+ln -s "$T/stub/app" "$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece"
 cat >"$H/.config/karabiner/karabiner.json" <<'EOF'
 {"profiles": [{"selected": true, "complex_modifications": {"rules": [{"manipulators": [{"from": {"key_code": "g",
   "modifiers": {"mandatory": ["command", "control", "option", "shift"]}},
@@ -119,6 +128,10 @@ chord monitor	hchord monitor
 chord command backtick chord clear	kcmd-`|c
 ^ chord command backtick chord clear	c
 ^^ chord command backtick chord clear
+chord toggle nod	gnod
+Cord toggle focus.	gfocus
+chord toggle awake, then more	gawake|t then more
+chord toggle	hchord toggle
 ^Cord command	h^Cord command
 EOF
 
@@ -138,6 +151,15 @@ nod
 banana
 notion
 mouthpiece
+EOF
+while IFS=$'\t' read -r said want; do
+  check "toggle name '$said'" "$want" "$(fake "$repo/bin/app" --among focus,herdr,nod,awake "$said")"
+done <<'EOF'
+focus	focus
+her	herdr
+not	nod
+a wake	awake
+banana
 EOF
 
 # ---- mouthpiece type, end to end: phrases (one per line, \n a line break, ^ a pressed chord marker) => actions. The
@@ -185,6 +207,16 @@ type_case "clear empties the prompt, no notification" "|0" 'court clear' 'printf
   'printf "%s|%s" "$(cat "$H/prompt")" "$(grep -c notify "$H/actions")"'
 type_case "clear stops at a grey suggestion" "|0" 'court clear' 'printf abc >"$H/prompt"; echo "Try fix lint" >"$H/ghost"' \
   'printf "%s|%s" "$(cat "$H/prompt")" "$(grep -c notify "$H/actions")"'
+focus_mode='mkdir -p "$H/.local/state/mouthpiece"; echo focus >"$H/.local/state/mouthpiece/mode"'
+type_case "focus mode types into the focused app" "text:hello|press:enter" 'hello new line' "$focus_mode"
+type_case "focus mode clear" "press:cmd-a|press:delete" 'chord clear' "$focus_mode"
+type_case "toggle into focus mode" "text:hello|press:enter|mode" 'chord toggle focus, hello new line' '' \
+  'printf "%s|" "$(paste -sd"|" "$H/actions")"; [[ -f $H/.local/state/mouthpiece/mode ]] && echo mode'
+type_case "toggle back to Herdr" "type:hello" 'chord toggle herdr, hello' "$focus_mode"
+type_case "toggle nod" "nod:toggle" 'chord toggle nod'
+type_case "toggle awake off" "awake:off" 'chord toggle awake' 'mkdir -p "$H/.local/state"; touch "$H/.local/state/awake"'
+type_case "toggle awake on" "awake:on" 'chord toggle awake'
+type_case "toggle something unknown" "notify:Nothing to toggle called banana" 'chord toggle banana'
 type_case "unsent Enter is logged" "1" 'hello new line' 'touch "$H/stuck"' \
   'grep -c "Enter left the prompt unsent" "$H/Library/Logs/mouthpiece.log"'
 wait

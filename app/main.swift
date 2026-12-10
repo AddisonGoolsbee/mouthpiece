@@ -198,6 +198,31 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "monitor" {
   exit(0)
 }
 
+// `mouthpiece text "words"` types the words into whichever app is focused, as key events that carry the text, which is
+// how focus mode types.
+func typeText(_ text: String) -> String? {
+  guard CGPreflightPostEventAccess() else { return "Mouthpiece needs Accessibility to type: System Settings, Privacy & Security, Accessibility" }
+  let source = CGEventSource(stateID: .hidSystemState)
+  let units = Array(text.utf16)
+  for start in stride(from: 0, to: units.count, by: 20) {
+    var chunk = Array(units[start..<min(start + 20, units.count)])
+    for down in [true, false] {
+      let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)!
+      event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
+      event.post(tap: .cghidEventTap)
+    }
+  }
+  return nil
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "text" {
+  if let error = typeText(CommandLine.arguments[2]) {
+    FileHandle.standardError.write(Data((error + "\n").utf8))
+    exit(1)
+  }
+  exit(0)
+}
+
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "press" {
   if let error = press(CommandLine.arguments[2]) {
     FileHandle.standardError.write(Data((error + "\n").utf8))
@@ -217,7 +242,7 @@ let cli = CommandLine.arguments[1]
 var mic: AudioQueueRef?
 var ticks: Timer?
 let work = DispatchQueue(label: "mouthpiece.work")
-var listening = false
+var listening = false { didSet { menuBar?.refresh() } }
 var feed: AsyncStream<AnalyzerInput>.Continuation?
 var analyzer: SpeechAnalyzer?
 
@@ -448,6 +473,56 @@ func then(_ failure: String, _ step: @escaping @MainActor () async throws -> Voi
   }
 }
 
+// The menu bar icon shows where dictation goes, a terminal for the focused Herdr pane or a keyboard for the focused app,
+// greyed out while not listening. Its menu starts and stops listening and picks the mode. It follows the state folder,
+// so `chord toggle focus` and Hyper+M show up right away.
+final class MenuBar: NSObject {
+  let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+  let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+  let listen = NSMenuItem(title: "", action: #selector(toggleListening), keyEquivalent: "")
+  let herdr = NSMenuItem(title: "Type into the focused Herdr pane", action: #selector(useHerdr), keyEquivalent: "")
+  let focus = NSMenuItem(title: "Type into the focused app", action: #selector(useFocus), keyEquivalent: "")
+  var watcher: DispatchSourceFileSystemObject?
+  var mode: URL { state.appendingPathComponent("mode") }
+
+  override init() {
+    super.init()
+    let menu = NSMenu()
+    status.isEnabled = false
+    for entry in [listen, herdr, focus] { entry.target = self }
+    for entry in [status, listen, .separator(), herdr, focus] { menu.addItem(entry) }
+    item.menu = menu
+    let folder = DispatchSource.makeFileSystemObjectSource(fileDescriptor: open(state.path, O_EVTONLY), eventMask: .write, queue: .main)
+    folder.setEventHandler { [weak self] in self?.refresh() }
+    folder.resume()
+    watcher = folder
+    refresh()
+  }
+
+  func refresh() {
+    let focused = FileManager.default.fileExists(atPath: mode.path)
+    item.button?.image = NSImage(systemSymbolName: focused ? "keyboard" : "terminal", accessibilityDescription: "Mouthpiece")
+    item.button?.appearsDisabled = !listening
+    status.title = (listening ? "Listening, typing into " : "Not listening; types into ") + (focused ? "the focused app" : "the focused Herdr pane")
+    listen.title = listening ? "Stop listening" : "Start listening"
+    herdr.state = focused ? .off : .on
+    focus.state = focused ? .on : .off
+  }
+
+  @objc func toggleListening() {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: cli)
+    task.arguments = ["toggle"]
+    try! task.run()
+  }
+
+  @objc func useHerdr() { try? FileManager.default.removeItem(at: mode) }
+  @objc func useFocus() { FileManager.default.createFile(atPath: mode.path, contents: Data("focus\n".utf8)) }
+}
+var menuBar: MenuBar?
+
+NSApplication.shared.setActivationPolicy(.accessory)
+menuBar = MenuBar()
 AVCaptureDevice.requestAccess(for: .audio) { _ in }
 if !CGPreflightPostEventAccess() { CGRequestPostEventAccess() }
 signal(SIGUSR1, SIG_IGN)
@@ -472,4 +547,4 @@ if resume {
   then("could not start listening") { try await start() }
   note("listening again after restart")
 }
-RunLoop.main.run()
+NSApplication.shared.run()
