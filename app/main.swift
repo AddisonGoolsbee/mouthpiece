@@ -290,6 +290,8 @@ var trailing: [Substring]?
 var speaking: Substring?
 var pressed = 0
 var checked = ""
+// The last in-progress words, logged when the model then finalizes nothing, which is how a chord can vanish untyped.
+var lastHeard = ""
 // Listening stops by itself after this long without the model hearing any words, as if Hyper+M were pressed.
 let idleLimit = 15.0 * 60
 var heardWords = Date()
@@ -362,7 +364,10 @@ func start() async throws {
         let lines = String(result.text.characters).split(separator: "\n", omittingEmptySubsequences: false)
         let breaks = lines.count - 1
         let scores = result.text.runs.compactMap { $0[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] }
+        let heard = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
         if result.isFinal {
+          if heard.isEmpty, !lastHeard.isEmpty { note("model finalized nothing for: \(lastHeard)") }
+          lastHeard = ""
           trailing = nil
           speaking = nil
           checked = ""
@@ -381,6 +386,7 @@ func start() async throws {
           }
           trailing = lines[breaks].isEmpty && breaks > sent ? lines : nil
           speaking = lines[breaks].isEmpty ? nil : lines[breaks]
+          if !heard.isEmpty { lastHeard = heard }
         }
       }
     } catch {
@@ -443,7 +449,7 @@ func chordCheck() {
   guard String(line) != checked, held || text.range(of: #"\b(chord|cord|court)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
   checked = String(line)
   let count = chordsAtEnd(text)
-  guard count > 0 else { return }
+  guard count > 0 else { return note("heard, not a chord: \(line)") }
   type(text, 1)
   pressed += count
 }
