@@ -18,7 +18,14 @@ if [[ ! -d $app || ! -f $stamp || $(<$stamp) != $want ]]; then
   "$here/app/build.sh"
   print -r -- $want > "$stamp"
   state=$HOME/.local/state/mouthpiece
-  [[ -f $state/listening ]] && touch "$state/resume"
+  if [[ -f $state/listening ]]; then
+    # A restart drops whatever is being said, so it waits for 10 s without a new phrase in the log, two minutes at most.
+    for _ in $(seq 120); do
+      (( $(date +%s) - $(stat -f %m "$HOME/Library/Logs/mouthpiece.log") >= 10 )) && break
+      sleep 1
+    done
+    touch "$state/resume"
+  fi
   launchctl kickstart -k "gui/$(id -u)/$label" 2>/dev/null || true
   echo "mouthpiece setup: rebuilt Mouthpiece.app; allow it the microphone, and Accessibility for chords, when macOS asks"
 fi
