@@ -2,12 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>local.voice</string>
-    <key>CFBundleName</key><string>Voice</string>
-    <key>CFBundleExecutable</key><string>voice-recorder</string>
+    <key>CFBundleIdentifier</key><string>local.mouthpiece</string>
+    <key>CFBundleName</key><string>Mouthpiece</string>
+    <key>CFBundleExecutable</key><string>mouthpiece</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Voice listens after you press Hyper+M and types what you say into a Herdr pane.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Mouthpiece listens after you press Hyper+M and types what you say into a Herdr pane.</string>
 </dict>
 </plist>

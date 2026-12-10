@@ -1,0 +1,56 @@
+#!/usr/bin/perl
+# Splits a dictated phrase into pieces for `mouthpiece type`, each ended by a NUL: "t" and text to type, "n" for Enter
+# in the pane, or "k" and a key combination such as cmd-shift-left for whichever app is focused. A combination is
+# "chord" (or "cord", as the model often hears it) followed by any modifiers and exactly one key. Anything else after
+# "chord" stays text, so a misheard chord shows up as words instead of pressing something.
+use strict;
+use warnings;
+
+my %mods = (command => 'cmd', cmd => 'cmd', shift => 'shift', control => 'ctrl', ctrl => 'ctrl', option => 'alt', alt => 'alt', hyper => 'hyper', function => 'fn', fn => 'fn');
+my %keys = (
+  enter => 'enter', return => 'enter', escape => 'escape', esc => 'escape', tab => 'tab', space => 'space',
+  delete => 'delete', backspace => 'delete', 'forward delete' => 'forwarddelete',
+  home => 'home', end => 'end', 'page up' => 'pageup', 'page down' => 'pagedown',
+  up => 'up', down => 'down', left => 'left', right => 'right',
+  comma => ',', period => '.', dot => '.', slash => '/', backslash => '\\', semicolon => ';', quote => "'", apostrophe => "'",
+  minus => '-', dash => '-', hyphen => '-', equals => '=', equal => '=', plus => '=',
+  'left bracket' => '[', 'open bracket' => '[', 'right bracket' => ']', 'close bracket' => ']', backtick => '`', grave => '`',
+  zero => 0, one => 1, two => 2, three => 3, four => 4, five => 5, six => 6, seven => 7, eight => 8, nine => 9,
+  bee => 'b', be => 'b', see => 'c', sea => 'c', dee => 'd', ef => 'f', gee => 'g', aitch => 'h', eye => 'i', jay => 'j',
+  kay => 'k', el => 'l', em => 'm', en => 'n', oh => 'o', pee => 'p', pea => 'p', queue => 'q', cue => 'q', are => 'r',
+  es => 's', tea => 't', tee => 't', you => 'u', vee => 'v', 'double you' => 'w', ex => 'x', why => 'y', zee => 'z', zed => 'z',
+);
+$keys{$_} = $_ for 'a' .. 'z', 0 .. 9;
+$keys{"f$_"} = "f$_" for 1 .. 12;
+
+my $mod = join '|', sort { length $b <=> length $a } keys %mods;
+my $key = join '|', map { s/ /[\\s-]+/gr } sort { length $b <=> length $a } keys %keys;
+my $sep = qr/[\s,.;:!?+-]+/;
+# The model writes some spoken punctuation as the symbol itself, so "chord command comma" can arrive as "Chord command,".
+my $sym = qr{[,./;'=\[\]`\\-]};
+my $chord = qr/\b(?:chord|cord)\b((?:$sep(?:$mod)\b)*)(?:$sep($key)\b|\s*($sym))[.,!?;:]*/i;
+
+local $/;
+my $s = <STDIN>;
+# The model usually turns a spoken "new line" into a line break, but sometimes leaves the words.
+$s =~ s/[\s,;:]*\bnew ?line\b[.,!?]*/\n/gi;
+
+sub text {
+  my @lines = split /\n/, shift, -1;
+  for my $i (0 .. $#lines) {
+    print "n\0" if $i;
+    print "t$lines[$i]\0" if $lines[$i] ne '';
+  }
+}
+
+my $at = 0;
+while ($s =~ /$chord/g) {
+  my ($start, $end, $held, $named, $symbol) = ($-[0], $+[0], $1, $2, $3);
+  next if defined $symbol && $held eq '';
+  text(substr $s, $at, $start - $at);
+  my @combo = map { $mods{lc $_} } $held =~ /\b($mod)\b/gi;
+  push @combo, defined $named ? $keys{lc($named) =~ s/[\s-]+/ /gr} : $symbol;
+  print 'k', join('-', @combo), "\0";
+  $at = $end;
+}
+text(substr $s, $at);

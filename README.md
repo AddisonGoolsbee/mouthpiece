@@ -1,15 +1,22 @@
-# voice
+# mouthpiece
 
-Hands free dictation into a [Herdr](https://herdr.dev) pane on macOS 26. Press Hyper+M and talk. Each phrase is typed into whichever Herdr pane is focused, even while another app is in front, and saying "new line" presses Enter. Press Hyper+M again to stop.
+Hands free dictation into a [Herdr](https://herdr.dev) pane on macOS 26. Press Hyper+M and talk. Each phrase is typed into whichever Herdr pane is focused, even while another app is in front, and saying "new line" presses Enter. Saying "chord" followed by a key combination presses it in whichever app is focused. Press Hyper+M again to stop.
 
 Transcription is Apple's on-device `DictationTranscriber` (the model behind system dictation), so it's free, offline and runs on the Neural Engine.
 
+### Chords
+
+"chord command shift left" presses Cmd+Shift+Left. "chord" (or "cord", as the model often hears it) takes any of command, shift, control, option, function and hyper (all four of command, control, option and shift), then exactly one key: a letter, a digit, F1 to F12, enter, escape, tab, space, delete, forward delete, home, end, page up, page down, an arrow, or a punctuation key by name (comma, period, slash, backslash, semicolon, quote, minus, equals, left bracket, right bracket, backtick). Words after the key are typed as usual, into the pane Herdr has focused after the chord. If the words after "chord" aren't a combination, they're all typed as text, so a misheard chord never presses anything.
+
+Chords are posted to the focused app like real key presses, so they need Accessibility for Mouthpiece.app in System Settings, Privacy & Security.
+
 ### Layout
 
-- `app/main.swift`: Voice.app, a menu-less app run by a LaunchAgent. It owns the microphone grant, listens while toggled on, and hands each finished phrase to `voice type`.
-- `bin/voice`: `voice toggle` starts or stops listening (SIGUSR1/SIGUSR2 to the app). `voice type` types a phrase into the focused pane through `herdr-app` and presses Enter for each line break.
-- `launchd/com.adgoolsb.voice.plist`: the LaunchAgent, with `{HOME}` filled in by setup.
-- `setup.sh`: idempotent install. Links `~/.local/bin/voice`, installs the LaunchAgent, and rebuilds the app when its source changes.
+- `app/main.swift`: Mouthpiece.app, a menu-less app run by a LaunchAgent. It owns the microphone and Accessibility grants, listens while toggled on, and hands each finished phrase to `mouthpiece type`. `Mouthpiece.app/Contents/MacOS/mouthpiece press cmd-shift-left` posts one key combination.
+- `bin/mouthpiece`: `mouthpiece toggle` starts or stops listening (SIGUSR1/SIGUSR2 to the app). `mouthpiece type` types a phrase into the focused pane through `herdr-app`, presses Enter for each line break and presses each chord.
+- `bin/phrase`: splits a phrase into text, Enter and chord pieces.
+- `launchd/com.adgoolsb.mouthpiece.plist`: the LaunchAgent, with `{HOME}` filled in by setup.
+- `setup.sh`: idempotent install. Links `~/.local/bin/mouthpiece`, installs the LaunchAgent, and rebuilds the app when its source changes.
 
 ### Setup
 
@@ -17,7 +24,7 @@ Transcription is Apple's on-device `DictationTranscriber` (the model behind syst
 ./setup.sh
 ```
 
-The build signs with a stable local identity (`Herdr Local Signing` in `~/Library/Keychains/herdr-signing.keychain-db`), so the microphone grant survives rebuilds. An ad hoc signature makes macOS ask again after every build.
+The build signs with a stable local identity (`Herdr Local Signing` in `~/Library/Keychains/herdr-signing.keychain-db`), so the microphone and Accessibility grants survive rebuilds. An ad hoc signature makes macOS ask again after every build.
 
 It expects `herdr-ui` from Addison's agent config and `hc` on the path, so it's not a drop-in tool for other setups yet.
 
@@ -27,13 +34,13 @@ Hyper is caps lock mapped by Karabiner to Command+Control+Option+Shift. The rule
 
 ```json
 {
-  "description": "Hyper+M voice into the focused Herdr pane",
+  "description": "Hyper+M Mouthpiece dictation into the focused Herdr pane",
   "manipulators": [{
     "type": "basic",
     "from": { "key_code": "m", "modifiers": { "mandatory": ["command", "control", "option", "shift"] } },
-    "to": [{ "shell_command": "~/.local/bin/voice toggle" }]
+    "to": [{ "shell_command": "~/.local/bin/mouthpiece toggle" }]
   }]
 }
 ```
 
-Every phrase, with its confidence and how many seconds after you stopped talking it was typed, goes to `~/Library/Logs/voice.log`.
+Every phrase and chord, with its confidence and how many seconds after you stopped talking it was typed, goes to `~/Library/Logs/mouthpiece.log`.

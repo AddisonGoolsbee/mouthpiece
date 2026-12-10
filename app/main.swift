@@ -1,8 +1,60 @@
 import AVFoundation
 import AppKit
+import Carbon.HIToolbox
 import Speech
 
-let state = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/voice")
+// `mouthpiece press cmd-shift-left` posts a key combination to whichever app is focused, as if typed. `mouthpiece type`
+// runs it for each spoken chord. It runs as this app, so it uses the app's Accessibility grant.
+let keyCodes: [String: Int] = [
+  "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F, "g": kVK_ANSI_G,
+  "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L, "m": kVK_ANSI_M, "n": kVK_ANSI_N,
+  "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R, "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U,
+  "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X, "y": kVK_ANSI_Y, "z": kVK_ANSI_Z,
+  "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6,
+  "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+  ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period, "/": kVK_ANSI_Slash, "\\": kVK_ANSI_Backslash, ";": kVK_ANSI_Semicolon,
+  "'": kVK_ANSI_Quote, "-": kVK_ANSI_Minus, "=": kVK_ANSI_Equal, "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket,
+  "`": kVK_ANSI_Grave,
+  "enter": kVK_Return, "escape": kVK_Escape, "tab": kVK_Tab, "space": kVK_Space, "delete": kVK_Delete,
+  "forwarddelete": kVK_ForwardDelete, "home": kVK_Home, "end": kVK_End, "pageup": kVK_PageUp, "pagedown": kVK_PageDown,
+  "left": kVK_LeftArrow, "right": kVK_RightArrow, "up": kVK_UpArrow, "down": kVK_DownArrow,
+  "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6, "f7": kVK_F7, "f8": kVK_F8,
+  "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12,
+]
+let modifierFlags: [String: CGEventFlags] = [
+  "cmd": .maskCommand, "shift": .maskShift, "ctrl": .maskControl, "alt": .maskAlternate, "fn": .maskSecondaryFn,
+  "hyper": [.maskCommand, .maskControl, .maskAlternate, .maskShift],
+]
+
+func press(_ spec: String) -> String? {
+  var parts = spec.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+  let last = parts.removeLast()
+  let key = last.isEmpty ? "-" : last
+  guard let code = keyCodes[key] else { return "no key named \(key)" }
+  var flags: CGEventFlags = []
+  for part in parts where !part.isEmpty {
+    guard let flag = modifierFlags[part] else { return "no modifier named \(part)" }
+    flags.insert(flag)
+  }
+  guard CGPreflightPostEventAccess() else { return "Mouthpiece needs Accessibility to press keys: System Settings, Privacy & Security, Accessibility" }
+  let source = CGEventSource(stateID: .privateState)
+  for down in [true, false] {
+    let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)!
+    event.flags = flags
+    event.post(tap: .cghidEventTap)
+  }
+  return nil
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "press" {
+  if let error = press(CommandLine.arguments[2]) {
+    FileHandle.standardError.write(Data((error + "\n").utf8))
+    exit(1)
+  }
+  exit(0)
+}
+
+let state = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/mouthpiece")
 try! FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
 try! String(getpid()).write(to: state.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
 try? FileManager.default.removeItem(at: state.appendingPathComponent("listening"))
@@ -12,13 +64,13 @@ let resume = (try? FileManager.default.removeItem(at: state.appendingPathCompone
 let cli = CommandLine.arguments[1]
 var mic: AudioQueueRef?
 var ticks: Timer?
-let work = DispatchQueue(label: "voice.work")
+let work = DispatchQueue(label: "mouthpiece.work")
 var listening = false
 var feed: AsyncStream<AnalyzerInput>.Continuation?
 var analyzer: SpeechAnalyzer?
 
 // Phrases are typed in order. Apple's on-device dictation model turns a spoken "new line" into a line break, which
-// `voice type` sends as Enter. The log shows how long after the mic went quiet each one was handed over.
+// `mouthpiece type` sends as Enter. The log shows how long after the mic went quiet each one was handed over.
 func type(_ text: String, _ confidence: Double) {
   let lag = Date().timeIntervalSince(loud)
   work.async {
@@ -127,7 +179,7 @@ func start() async throws {
 func record(_ format: AVAudioFormat, _ continuation: AsyncStream<AnalyzerInput>.Continuation) throws {
   let bytes = format.streamDescription.pointee.mBytesPerFrame
   var queue: AudioQueueRef?
-  var status = AudioQueueNewInputWithDispatchQueue(&queue, format.streamDescription, 0, DispatchQueue(label: "voice.mic")) { queue, buffer, _, _, _ in
+  var status = AudioQueueNewInputWithDispatchQueue(&queue, format.streamDescription, 0, DispatchQueue(label: "mouthpiece.mic")) { queue, buffer, _, _, _ in
     let frames = buffer.pointee.mAudioDataByteSize / bytes
     if frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) {
       pcm.frameLength = frames
@@ -181,6 +233,7 @@ func then(_ failure: String, _ step: @escaping @MainActor () async throws -> Voi
 }
 
 AVCaptureDevice.requestAccess(for: .audio) { _ in }
+if !CGPreflightPostEventAccess() { CGRequestPostEventAccess() }
 signal(SIGUSR1, SIG_IGN)
 signal(SIGUSR2, SIG_IGN)
 let onStart = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)

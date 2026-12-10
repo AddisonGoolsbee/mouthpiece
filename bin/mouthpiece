@@ -1,0 +1,97 @@
+#!/bin/bash
+# Mouthpiece: voice into Herdr. Hyper+M runs `mouthpiece toggle`: it starts or stops listening. Mouthpiece.app
+# transcribes with Apple's on-device dictation model, and each finished phrase is typed without Enter into whichever
+# pane Herdr has focused, even while another app is in front. Saying "new line" presses Enter, and "chord" with a key
+# combination presses it in whichever app is focused.
+set -uo pipefail
+here=$(dirname "$(realpath "$0")")
+state=$HOME/.local/state/mouthpiece
+log=$HOME/Library/Logs/mouthpiece.log
+ui=$HOME/agent-config/bin/herdr-ui
+app=$HOME/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece
+mkdir -p "$state"
+
+say_log() { echo "$(date '+%F %T') $1" >>"$log"; }
+
+notify() {
+  say_log "$1"
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Mouthpiece"' -e 'end run' "$1"
+}
+
+recorder() {
+  local pid
+  pid=$(cat "$state/pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null || { notify "Mouthpiece.app is not running: launchctl kickstart gui/$(id -u)/com.adgoolsb.mouthpiece"; exit 1; }
+  echo "$pid"
+}
+
+focused() {
+  local pane
+  pane=$("$ui" status | jq -r .focused_pane)
+  "$ui" ls | jq -r --arg p "$pane" '.spaces[].tabs[].terminals[] | select(.pane == $p) | .terminal'
+}
+
+# Claude Code takes an Enter that reaches it in the same read as a paste as a line break in the prompt, which happens
+# when it is slow to read. Pressing Enter only once the pasted words are on screen keeps them apart.
+shown() {
+  local want screen
+  want=$(tr -d '[:space:]' <<<"$2" | tail -c 24)
+  for _ in $(seq 40); do
+    screen=$("$HOME/.local/bin/hc" read "$1" | tr -d '[:space:]')
+    [[ $screen == *"$want"* ]] && return 0
+    perl -e 'select(undef, undef, undef, 0.05)'
+  done
+  return 1
+}
+
+quietly() {
+  local out
+  out=$("$@" 2>&1) || { say_log "$out"; return 1; }
+}
+
+case ${1:-} in
+  toggle)
+    pid=$(recorder) || exit 1
+    if [[ -f $state/listening ]]; then
+      rm "$state/listening"
+      kill -USR2 "$pid"
+      exit 0
+    fi
+    rm -f "$state/open"
+    touch "$state/listening"
+    kill -USR1 "$pid"
+    say_log "listening"
+    ;;
+  fail) notify "$2" ;;
+  note) say_log "$2" ;;
+  type)
+    target=$(focused)
+    [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
+    say_log "$target ($3, ${4}s after quiet): ${2//$'\n'/\\n}"
+    typed=
+    while IFS= read -r -d '' piece; do
+      if [[ $piece == t* ]]; then
+        line=$(sed -E 's/^[[:space:],.;:…]+//; s/ +$//' <<<"${piece#t}")
+        [[ -n $line && ! $line =~ ^[[:punct:][:space:]]*$ ]] || continue
+        [[ $(cat "$state/open" 2>/dev/null) == "$target" ]] && line=" $line"
+        quietly "$ui" do terminal.type "$(jq -cn --arg t "$target" --arg x "$line" '{terminal: $t, text: $x}')" || notify "Could not type into $target, see $log"
+        echo "$target" >"$state/open"
+        typed=$line
+        continue
+      fi
+      [[ -z $typed ]] || shown "$target" "$typed" || { notify "Typed words never showed in $target, nothing pressed after them"; break; }
+      typed=
+      rm -f "$state/open"
+      if [[ $piece == n ]]; then
+        quietly "$ui" do terminal.press "$(jq -cn --arg t "$target" '{terminal: $t, key: "enter"}')" || notify "Could not press Enter in $target"
+      else
+        say_log "chord ${piece#k}"
+        quietly "$app" press "${piece#k}" || notify "Could not press ${piece#k}, see $log"
+        # A chord can move Herdr's focus (cmd-shift-left), so words said after it go to the pane it landed on.
+        perl -e 'select(undef, undef, undef, 0.1)'
+        target=$(focused)
+        [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
+      fi
+    done < <(printf %s "$2" | "$here/phrase")
+    ;;
+  *) echo "usage: mouthpiece toggle" >&2; exit 2 ;;
+esac

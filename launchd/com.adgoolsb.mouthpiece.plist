@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.adgoolsb.voice</string>
+	<string>com.adgoolsb.mouthpiece</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>{HOME}/Applications/Voice.app/Contents/MacOS/voice-recorder</string>
-		<string>{HOME}/.local/bin/voice</string>
+		<string>{HOME}/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece</string>
+		<string>{HOME}/.local/bin/mouthpiece</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
