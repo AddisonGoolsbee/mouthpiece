@@ -14,7 +14,10 @@ for my $agent (glob "$home/Library/LaunchAgents/*.plist") {
   $background{$1} = 1 while $plist =~ m{/([^/<]+)\.app/Contents/MacOS}g;
 }
 my %apps;
-for my $dir ('/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities', "$home/Applications", '/System/Library/CoreServices') {
+# MOUTHPIECE_APP_DIRS (colon separated) replaces the folders searched, for the tests.
+my @dirs = defined $ENV{MOUTHPIECE_APP_DIRS} ? split /:/, $ENV{MOUTHPIECE_APP_DIRS}
+  : ('/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities', "$home/Applications", '/System/Library/CoreServices');
+for my $dir (@dirs) {
   for my $path (glob "'$dir'/*.app") {
     my ($name) = $path =~ m{([^/]+)\.app$};
     next if $background{$name} || $dir eq '/System/Library/CoreServices' && $name ne 'Finder';
