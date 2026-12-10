@@ -6,11 +6,13 @@ Transcription is Apple's on-device `DictationTranscriber` (the model behind syst
 
 ### Chords
 
-"chord command shift left" presses Cmd+Shift+Left. "chord" (or "cord", as the model often hears it) takes any of command, shift, control, option, function and hyper (all four of command, control, option and shift), then exactly one key: a letter, a digit, F1 to F12, enter, escape, tab, space, delete, forward delete, home, end, page up, page down, an arrow, or a punctuation key by name (comma, period, slash, backslash, semicolon, quote, minus, equals, left bracket, right bracket, and backtick, which also answers to accent and tick). A chord at the end of what you're saying is pressed as soon as you pause, from the model's in-progress words, without waiting for it to finalize. Words after the key are typed as usual, into the pane Herdr has focused after the chord. If the words after "chord" aren't a combination, they're all typed as text, so a misheard chord never presses anything.
+"chord command shift left" presses Cmd+Shift+Left. "chord" (or "cord" or "court", as the model often hears it) takes any of command, shift, control, option, function and hyper (all four of command, control, option and shift), then exactly one key: a letter, a digit, F1 to F12, enter, escape, tab, space, delete, forward delete, home, end, page up, page down, an arrow, or a punctuation key by name (comma, period, slash, backslash, semicolon, quote, minus, equals, left bracket, right bracket, and backtick, which also answers to accent and tick). A chord at the end of what you're saying is pressed as soon as you pause, from the model's in-progress words, without waiting for it to finalize. Words after the key are typed as usual, into the pane Herdr has focused after the chord. If the words after "chord" aren't a combination, they're all typed as text, so a misheard chord never presses anything.
 
 Chords are posted to the focused app like real key presses, so they need Accessibility for Mouthpiece.app in System Settings, Privacy & Security.
 
 Karabiner only sees the physical keyboard, so a posted chord never reaches its rules. A chord that a Karabiner rule binds to a shell command, like "chord hyper g" for Hyper+G, runs that command instead of pressing the keys. Saying "chord hyper m" stops listening.
+
+"chord clear" empties the unsent Claude Code prompt in the pane you dictate into.
 
 "chord go to chrome" switches to the installed app whose name sounds closest, so "chord go to her" finds Herdr and "chord go to vs code" finds Visual Studio Code. The name runs to the next punctuation. Single words of a longer name count a little less than the whole name, and nothing opens (you get a notification) when no app is close. Apps a LaunchAgent runs, like Mouthpiece itself, are left out.
 

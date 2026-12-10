@@ -1,9 +1,12 @@
 #!/usr/bin/perl
 # Splits a dictated phrase into pieces for `mouthpiece type`, each ended by a NUL: "t" and text to type, "n" for Enter
-# in the pane, "k" and a key combination such as cmd-shift-left for whichever app is focused, or "a" and the spoken name
-# of an app to switch to. A combination is "chord" (or "cord", as the model often hears it) followed by any modifiers
-# and exactly one key; "chord go to" is followed by an app name up to the next punctuation. Anything else after "chord"
-# stays text, so a misheard chord shows up as words instead of pressing something.
+# in the pane, "k" and a key combination such as cmd-shift-left for whichever app is focused, "a" and the spoken name
+# of an app to switch to, "c" to clear the pane's unsent prompt, or "h" and an unfinished chord at the end of the
+# phrase, which the model sometimes finalizes apart from its key, to put in front of the next phrase. A combination is
+# "chord" (or "cord" or "court", as the model often hears it) followed by any modifiers and exactly one key; "chord go
+# to" is followed by an app name up to the next punctuation. Anything else after "chord" stays text, so a misheard chord
+# shows up as words instead of pressing something. Each \x01 in front of the phrase is a chord the app already pressed
+# from the in-progress words: the phrase skips through that many chords, along with the words before them.
 use strict;
 use warnings;
 
@@ -27,21 +30,30 @@ $keys{"f$_"} = "f$_" for 1 .. 12;
 
 my $mod = join '|', sort { length $b <=> length $a } keys %mods;
 my $key = join '|', map { s/ /[\\s-]+/gr } sort { length $b <=> length $a } keys %keys;
+my $longkey = join '|', map { s/ /[\\s-]+/gr } sort { length $b <=> length $a } grep { length > 2 } keys %keys;
 my $sep = qr/[\s,.;:!?+-]+/;
+my $trigger = qr/\b(?:chord|cord|court)\b/i;
 # The model writes some spoken punctuation as the symbol itself, so "chord command comma" can arrive as "Chord command,".
 my $sym = qr{[,./;'=\[\]`\\-]};
-my $chord = qr/\b(?:chord|cord)\b(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|(?<held>(?:$sep(?:$mod)\b)*)(?:$sep(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
+# The model sometimes glues a modifier to its key ("Cord hyperspace"), so a modifier may run straight into a key name
+# of three letters or more.
+my $glued = qr/(?:$sep|(?<=[a-z]))/i;
+my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
+my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:${sep}go[\s-]*to\b)?[\s,]*\z/i;
 
 local $/;
 my $s = <STDIN>;
+$s =~ s/^(\x01*)//;
+my $pressed = $1;
+my @out;
 # The model usually turns a spoken "new line" into a line break, but sometimes leaves the words.
 $s =~ s/[\s,;:]*\bnew ?line\b[.,!?]*/\n/gi;
 
 sub text {
   my @lines = split /\n/, shift, -1;
   for my $i (0 .. $#lines) {
-    print "n\0" if $i;
-    print "t$lines[$i]\0" if $lines[$i] =~ /[^\s[:punct:]]/;
+    push @out, "n" if $i;
+    push @out, "t$lines[$i]" if $lines[$i] =~ /[^\s[:punct:]]/;
   }
 }
 
@@ -51,12 +63,29 @@ while ($s =~ /$chord/g) {
   next if defined $got{symbol} && $got{held} eq '';
   text(substr $s, $at, $start - $at);
   if (defined $got{app}) {
-    print "a$got{app}\0";
+    push @out, "a$got{app}";
+  } elsif (defined $got{clear}) {
+    push @out, "c";
   } else {
     my @combo = map { $mods{lc $_} } $got{held} =~ /\b($mod)\b/gi;
     push @combo, defined $got{named} ? $keys{lc($got{named}) =~ s/[\s-]+/ /gr} : $got{symbol};
-    print 'k', join('-', @combo), "\0";
+    push @out, 'k' . join('-', @combo);
   }
   $at = $end;
 }
-text(substr $s, $at);
+my $rest = substr $s, $at;
+if ($rest =~ /$unfinished/) {
+  text(substr $rest, 0, $-[0]);
+  push @out, "h" . substr($rest, $-[0]);
+} else {
+  text($rest);
+}
+if (my $skip = length $pressed) {
+  my ($done) = grep { $out[$_] =~ /^[kc]/ && --$skip == 0 } 0 .. $#out;
+  if (defined $done) {
+    splice @out, 0, $done + 1;
+  } elsif (@out && $out[-1] =~ /^h/) {
+    @out = ("h$pressed$s");
+  }
+}
+print "$_\0" for @out;

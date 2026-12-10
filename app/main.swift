@@ -26,6 +26,11 @@ let modifierFlags: [String: CGEventFlags] = [
   "hyper": [.maskCommand, .maskControl, .maskAlternate, .maskShift],
 ]
 
+let modifierKeys: [(flag: CGEventFlags, key: Int)] = [
+  (.maskControl, kVK_Control), (.maskAlternate, kVK_Option), (.maskShift, kVK_Shift), (.maskCommand, kVK_Command),
+  (.maskSecondaryFn, kVK_Function),
+]
+
 func press(_ spec: String) -> String? {
   var parts = spec.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
   let last = parts.removeLast()
@@ -37,11 +42,25 @@ func press(_ spec: String) -> String? {
     flags.insert(flag)
   }
   guard CGPreflightPostEventAccess() else { return "Mouthpiece needs Accessibility to press keys: System Settings, Privacy & Security, Accessibility" }
-  let source = CGEventSource(stateID: .privateState)
-  for down in [true, false] {
-    let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)!
+  // Holds each modifier key down around the key, like a keyboard. With only the flags set on the key itself, macOS
+  // didn't treat Cmd+` as a shortcut and Herdr typed a backtick.
+  let held = modifierKeys.filter { flags.contains($0.flag) }
+  let source = CGEventSource(stateID: .hidSystemState)
+  func post(_ key: Int, _ down: Bool, _ flags: CGEventFlags) {
+    let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: down)!
     event.flags = flags
     event.post(tap: .cghidEventTap)
+  }
+  var now: CGEventFlags = []
+  for modifier in held {
+    now.insert(modifier.flag)
+    post(modifier.key, true, now)
+  }
+  post(code, true, now)
+  post(code, false, now)
+  for modifier in held.reversed() {
+    now.remove(modifier.flag)
+    post(modifier.key, false, now)
   }
   return nil
 }
@@ -104,13 +123,14 @@ func fail(_ message: String) {
 // Lines are typed from the in-progress words as soon as a line break is settled: followed by more words, or at the end
 // with the mic quiet for a moment after it, since the model can still turn a trailing "new line" back into words. The
 // final result then skips the lines already typed. Forcing the model to finalize instead garbled the words after it.
-// A chord at the end of the in-progress words goes the same way once the mic is quiet: `handed` counts the letters
-// already handed over from the line being spoken, and whatever is typed from that line next skips them.
+// A chord at the end of the in-progress words goes the same way once the mic is quiet. `pressed` counts the chords
+// already pressed from the line being spoken, and whatever is typed from that line next starts with one \u{1} for each,
+// so `bin/phrase` skips through them. Counting letters instead broke when the model regrouped the words.
 let quiet = 0.25
 var sent = 0
 var trailing: [Substring]?
 var speaking: Substring?
-var handed = 0
+var pressed = 0
 var checked = ""
 var noise = -70.0
 var loud = Date()
@@ -131,22 +151,12 @@ func heard(_ buffer: AVAudioPCMBuffer) {
   }
 }
 
-func letters(_ text: Substring) -> Int { text.filter { $0.isLetter || $0.isNumber }.count }
-
-func skip(_ line: Substring, _ count: Int) -> Substring {
-  var left = count
-  var i = line.startIndex
-  while left > 0, i < line.endIndex {
-    if line[i].isLetter || line[i].isNumber { left -= 1 }
-    i = line.index(after: i)
-  }
-  return line[i...]
-}
+func marked(_ line: Substring) -> Substring { Substring(String(repeating: "\u{1}", count: pressed)) + line }
 
 func unsent(_ lines: ArraySlice<Substring>) -> [Substring] {
   var out = Array(lines)
-  if let line = out.first { out[0] = skip(line, handed) }
-  handed = 0
+  if let line = out.first { out[0] = marked(line) }
+  pressed = 0
   return out
 }
 
@@ -168,12 +178,17 @@ func start() async throws {
   guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber, detector]) else { throw CocoaError(.featureUnsupported) }
   let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
   let speech = SpeechAnalyzer(modules: [transcriber, detector])
+  // Leans the model toward the chord words: it heard "shift" as "shipped" and glued "hyper space" together, while
+  // ordinary sentences came out the same with and without this (probe on synthetic speech, December 10, 2026).
+  let context = AnalysisContext()
+  context.contextualStrings[.general] = ["chord", "command", "shift", "control", "option", "hyper", "function", "left", "right", "up", "down", "enter", "escape", "tab", "space", "delete", "backtick", "accent", "home", "end", "page up", "page down", "go to", "clear"]
+  try await speech.setContext(context)
   feed = continuation
   analyzer = speech
   sent = 0
   trailing = nil
   speaking = nil
-  handed = 0
+  pressed = 0
   Task { @MainActor in
     do {
       for try await result in transcriber.results {
@@ -247,12 +262,13 @@ func newlineCheck() {
 
 func chordCheck() {
   guard let line = speaking, Date().timeIntervalSince(loud) >= quiet else { return }
-  let tail = String(skip(line, handed))
-  guard tail != checked, tail.range(of: #"\b(chord|cord)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
-  checked = tail
-  guard endsInChord(tail) else { return }
-  type(tail, 1)
-  handed += letters(Substring(tail))
+  let text = String(marked(line))
+  let held = FileManager.default.fileExists(atPath: state.appendingPathComponent("held").path)
+  guard text != checked, held || text.range(of: #"\b(chord|cord|court)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
+  checked = text
+  guard endsInChord(text) else { return }
+  type(text, 1)
+  pressed += 1
 }
 
 func stop() async throws {

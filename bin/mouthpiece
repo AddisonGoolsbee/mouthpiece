@@ -65,6 +65,25 @@ pane_key() {
   quietly "$ui" do terminal.send_key "$(jq -cn --arg t "$1" --arg k "$2" '{terminal: $t, keys: $k}')"
 }
 
+# Claude Code's chat:clearInput (Ctrl+L) did nothing in 2.1.311, and Ctrl+U deletes only the last row of the prompt, so
+# this deletes a row and joins the one above until the prompt box between the last two rules is empty.
+prompt_box() {
+  "$HOME/.local/bin/hc" read "$1" | awk '/^─{20,}/ { n++; if (n > 1) { last = box }; box = ""; next } { box = box $0 "\n" } END { printf "%s", last }'
+}
+
+clear_prompt() {
+  local box
+  for _ in $(seq 80); do
+    box=$(prompt_box "$1")
+    [[ $box =~ ^❯[[:space:]]*$ ]] && return 0
+    pane_key "$1" ctrl-u || return 1
+    box=$(prompt_box "$1")
+    [[ $box =~ ^❯[[:space:]]*$ ]] && return 0
+    pane_key "$1" backspace || return 1
+  done
+  return 1
+}
+
 quietly() {
   local out
   out=$("$@" 2>&1) || { say_log "$out"; return 1; }
@@ -89,7 +108,8 @@ case ${1:-} in
   type)
     target=$(focused)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
-    say_log "$target ($3, ${4}s after quiet): ${2//$'\n'/\\n}"
+    logged=${2//$'\n'/\\n}
+    say_log "$target ($3, ${4}s after quiet): ${logged//$'\001'/[pressed] }"
     phrase=$2
     if [[ -f $state/held ]]; then
       phrase="$(<"$state/held") $phrase"
@@ -117,9 +137,8 @@ case ${1:-} in
       if [[ $piece == n ]]; then
         pane_key "$target" enter || notify "Could not press Enter in $target"
       elif [[ $piece == c ]]; then
-        # Claude Code's chat:clearInput.
         say_log "clear $target"
-        pane_key "$target" ctrl-l || notify "Could not clear $target"
+        clear_prompt "$target" || notify "Could not clear the prompt in $target"
       elif [[ $piece == a* ]]; then
         found=$("$here/app" "${piece#a}")
         if [[ -n $found ]]; then
