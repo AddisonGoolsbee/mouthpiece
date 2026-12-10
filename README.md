@@ -6,7 +6,7 @@ Transcription is Apple's on-device `DictationTranscriber` (the model behind syst
 
 ### Modes and the menu bar
 
-In Herdr mode (the default) phrases go to the pane Herdr has focused. In focus mode they're typed into whichever app is focused, like a keyboard, so dictation works in Messages or Chrome. "chord toggle focus" (or "chord toggle herdr") switches; the menu bar icon shows a terminal in Herdr mode and a keyboard in focus mode, greyed out while not listening, and its menu starts and stops listening and picks the mode.
+In Herdr mode (the default) phrases go to the pane Herdr has focused. In focus mode they're typed into whichever app is focused, like a keyboard, so dictation works in Messages or Chrome. "chord toggle focus" (or "chord toggle herdr") switches; the menu bar icon is a mouth with a small terminal badge in Herdr mode or a keyboard badge in focus mode, greyed out while not listening, and its menu starts and stops listening and picks the mode.
 
 "chord toggle nod" pauses or resumes nod, and "chord toggle keepalive" turns keepalive (keeping the Mac awake) on or off. Toggle names match loosely ("not" finds nod).
 
@@ -22,7 +22,7 @@ Karabiner only sees the physical keyboard, so a posted chord never reaches its r
 
 "chord monitor two" focuses the frontmost window on the second external monitor from the left, and "chord laptop" the built-in display; a green border flashes around the display picked. Said again while focus is on that monitor, it raises the window at the back, so it cycles through every window there.
 
-"chord go to chrome" switches to the installed app whose name sounds closest, so "chord go to her" finds Herdr and "chord go to vs code" finds Visual Studio Code. The name runs to the next punctuation. Single words of a longer name count a little less than the whole name, and nothing opens (you get a notification) when no app is close. Apps a LaunchAgent runs, like Mouthpiece itself, are left out.
+"chord go to chrome" switches to the installed app whose name sounds closest, and flashes a green border around its window, so "chord go to her" finds Herdr and "chord go to vs code" finds Visual Studio Code. The name runs to the next punctuation. Single words of a longer name count a little less than the whole name, and nothing opens (you get a notification) when no app is close. Apps a LaunchAgent runs, like Mouthpiece itself, are left out.
 
 ### Layout
 
