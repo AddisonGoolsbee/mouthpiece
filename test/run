@@ -25,11 +25,12 @@ mkdir -p "$H/agent-config/bin" "$H/.local/bin" "$H/Applications/Mouthpiece.app/C
   "$H/Library/Logs" "$H/Library/LaunchAgents" "$T/bin" "$T/apps"
 cat >"$H/agent-config/bin/herdr-ui" <<'EOF'
 #!/bin/bash
+focus=$(cat "$HOME/focus" 2>/dev/null || echo t1)
 case $1 in
-  status) echo '{"focused_pane":"p1"}' ;;
-  ls) echo '{"spaces":[{"tabs":[{"terminals":[{"pane":"p1","terminal":"t1"}]}]}]}' ;;
+  status) echo "{\"focused_pane\":\"p-$focus\"}" ;;
+  ls) echo '{"spaces":[{"tabs":[{"terminals":[{"pane":"p-t1","terminal":"t1"},{"pane":"p-t2","terminal":"t2"}]}]}]}' ;;
   do)
-    [[ $(jq -r .terminal <<<"$3") == t1 ]] || echo "wrong terminal:$3" >>"$HOME/actions"
+    [[ $(jq -r .terminal <<<"$3") == "$focus" ]] || echo "wrong terminal:$3" >>"$HOME/actions"
     case $2 in
       terminal.type)
         text=$(jq -r .text <<<"$3")
@@ -52,10 +53,12 @@ cat >"$H/.local/bin/hc" <<'EOF'
 #!/bin/bash
 rule=$(printf '─%.0s' $(seq 40))
 printf 'transcript\n%s\n❯ ' "$rule"
-sed '2,$s/^/  /' "$HOME/prompt"
+# An empty idle prompt can show a suggestion in grey, which reads like text.
+if [[ -s $HOME/prompt ]]; then sed '2,$s/^/  /' "$HOME/prompt"; else cat "$HOME/ghost" 2>/dev/null; fi
 printf '\n%s\n  status\n' "$rule"
 EOF
-printf '#!/bin/bash\necho "$1:$2" >>"$HOME/actions"\n' >"$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece"
+# A chord can move Herdr's focus, which Herdr reports a moment later; a case writes the new terminal to move-focus.
+printf '#!/bin/bash\necho "$1:$2" >>"$HOME/actions"\n[[ -f $HOME/move-focus ]] && { sleep 0.2; mv "$HOME/move-focus" "$HOME/focus"; } &\nexit 0\n' >"$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece"
 printf '#!/bin/bash\necho "open:$*" >>"$HOME/actions"\n' >"$T/bin/open"
 printf '#!/bin/bash\necho "notify:${@: -1}" >>"$HOME/actions"\n' >"$T/bin/osascript"
 chmod +x "$H/agent-config/bin/herdr-ui" "$H/.local/bin/hc" "$H/Applications/Mouthpiece.app/Contents/MacOS/mouthpiece" "$T/bin/"*
@@ -113,6 +116,9 @@ chord monitor	hchord monitor
 ^ chord command grave
 ^ chord command grave then more	t then more
 ^^^ chord command grave
+chord command backtick chord clear	kcmd-`|c
+^ chord command backtick chord clear	c
+^^ chord command backtick chord clear
 ^Cord command	h^Cord command
 EOF
 
@@ -138,8 +144,8 @@ EOF
 # cases run in parallel, each in its own copy of the fake home, since each waits out real Enter and chord pauses.
 names=()
 wants=()
-# name, want, phrases, starting prompt, "stuck" for a prompt that ignores Enter, and a command whose output is checked
-# instead of the actions.
+# name, want, phrases, a setup command run in the case's home ($H) first, and a command whose output is checked instead
+# of the actions.
 type_case() {
   local n=${#names[@]}
   names+=("$1")
@@ -147,13 +153,13 @@ type_case() {
   (
     H=$T/case$n
     cp -R "$T/home" "$H"
-    printf '%b' "${4:-}" >"$H/prompt"
-    [[ ${5:-} == stuck ]] && touch "$H/stuck"
+    : >"$H/prompt"
+    eval "${4:-}"
     while IFS= read -r phrase; do
       printf -v text '%b' "${phrase//^/\\001}"
       fake "$repo/bin/mouthpiece" type "$text" 1.00 0.1
     done <<<"$3"
-    if [[ -n ${6:-} ]]; then eval "$6"; else paste -sd'|' "$H/actions" 2>/dev/null; fi >"$T/out$n"
+    if [[ -n ${5:-} ]]; then eval "$5"; else paste -sd'|' "$H/actions" 2>/dev/null; fi >"$T/out$n"
   ) &
 }
 type_case "type text" "type:Fix the tests" 'Fix the tests'
@@ -163,23 +169,34 @@ type_case "line break alone" "key:enter" '\n'
 type_case "phrases join with a space" "type:hello|type: world" $'hello\nworld'
 type_case "no space after Enter" "type:one.|key:enter|type:two." $'one.\\n\ntwo.'
 type_case "chord then words" "press:cmd-shift-left|type:then push" 'Chord command shift left, then push'
+type_case "words after a chord go where focus moved" "press:cmd-shift-left|type:then push" \
+  'Chord command shift left, then push' 'echo t2 >"$H/move-focus"'
+type_case "two chords in one phrase" "press:cmd-\`|key:ctrl-u|key:backspace" 'chord command backtick chord clear' \
+  'printf abc >"$H/prompt"'
 type_case "chord held across phrases" "press:cmd-shift-right" $'Cord command \nshift, right?'
 type_case "Karabiner rule" "karabiner:g" 'chord hyper g'
 type_case "pressed chord not pressed again" "" '^ chord command grave'
+type_case "second of two pressed chords skipped too" "" '^^ chord command backtick chord clear' 'printf abc >"$H/prompt"'
 type_case "go to" "open:$T/apps/Herdr.app" 'chord go to her'
 type_case "go to unknown app" "notify:No app sounds like banana" 'chord go to banana'
 type_case "monitor" "monitor:2" 'chord monitor two'
 type_case "laptop" "monitor:laptop" 'Cord laptop.'
-type_case "clear empties the prompt, no notification" "|0" 'court clear' 'one\ntwo\nthree' '' 'printf "%s|%s" "$(cat "$H/prompt")" "$(grep -c notify "$H/actions")"'
-type_case "unsent Enter is logged" "1" 'hello new line' '' stuck 'grep -c "Enter left the prompt unsent" "$H/Library/Logs/mouthpiece.log"'
+type_case "clear empties the prompt, no notification" "|0" 'court clear' 'printf "one\ntwo\nthree" >"$H/prompt"' \
+  'printf "%s|%s" "$(cat "$H/prompt")" "$(grep -c notify "$H/actions")"'
+type_case "clear stops at a grey suggestion" "|0" 'court clear' 'printf abc >"$H/prompt"; echo "Try fix lint" >"$H/ghost"' \
+  'printf "%s|%s" "$(cat "$H/prompt")" "$(grep -c notify "$H/actions")"'
+type_case "unsent Enter is logged" "1" 'hello new line' 'touch "$H/stuck"' \
+  'grep -c "Enter left the prompt unsent" "$H/Library/Logs/mouthpiece.log"'
 wait
 for i in "${!names[@]}"; do check "${names[$i]}" "${wants[$i]}" "$(cat "$T/out$i")"; done
 
 # ---- ends-in-chord, which the app asks before pressing a chord early
-for spec in "y|chord command shift left" "y|Fix it. Cord control c" "y|court clear" "y|chord monitor one" "n|cord command" \
-  "n|cord go to chrome" "n|^ chord command grave" "n|^^ chord command grave"; do
+# It prints how many chords the text presses when it ends in one, and the app counts them all as pressed.
+for spec in "1|chord command shift left" "1|Fix it. Cord control c" "1|court clear" "1|chord monitor one" \
+  "2|chord command backtick chord clear" "1|^ chord command backtick chord clear" "none|cord command" \
+  "none|cord go to chrome" "none|^ chord command grave" "none|^^ chord command grave"; do
   text=$(printf '%b' "${spec#*|}" | sed $'s/\\^/\001/g')
-  fake "$repo/bin/mouthpiece" ends-in-chord "$text" && got=y || got=n
+  got=$(fake "$repo/bin/mouthpiece" ends-in-chord "$text") || got=none
   check "ends-in-chord '${spec#*|}'" "${spec%%|*}" "$got"
 done
 

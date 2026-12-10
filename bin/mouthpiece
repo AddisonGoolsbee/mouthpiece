@@ -71,15 +71,22 @@ prompt_box() {
   "$HOME/.local/bin/hc" read "$1" | awk '/^─{20,}/ { n++; if (n > 1) { last = box }; box = ""; next } { box = box $0 "\n" } END { printf "%s", last }'
 }
 
+# An idle prompt can show a suggestion in grey, which reads like text on screen, so it's done once a round of deleting
+# changes nothing within 0.3 s.
 clear_prompt() {
-  local box
+  local box now
+  box=$(prompt_box "$1")
   for _ in $(seq 80); do
-    box=$(prompt_box "$1")
     [[ $box =~ ^❯[[:space:]]*$ ]] && return 0
     pane_key "$1" ctrl-u || return 1
-    box=$(prompt_box "$1")
-    [[ $box =~ ^❯[[:space:]]*$ ]] && return 0
     pane_key "$1" backspace || return 1
+    for _ in $(seq 6); do
+      perl -e 'select(undef, undef, undef, 0.05)'
+      now=$(prompt_box "$1")
+      [[ $now != "$box" ]] && break
+    done
+    [[ $now == "$box" ]] && return 0
+    box=$now
   done
   return 1
 }
@@ -93,6 +100,19 @@ with_held() {
 quietly() {
   local out
   out=$("$@" 2>&1) || { say_log "$out"; return 1; }
+}
+
+# A chord can move Herdr's focus (cmd-shift-left, or cmd-` to another window), and Herdr reports it a moment later, so
+# when more pieces follow, this waits up to 0.5 s for the focused pane to change and sends the rest there.
+follow() {
+  ((i + 1 < ${#pieces[@]})) || return 0
+  local was=$target
+  for _ in $(seq 10); do
+    perl -e 'select(undef, undef, undef, 0.05)'
+    target=$(focused)
+    [[ $target != "$was" ]] && break
+  done
+  [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
 }
 
 case ${1:-} in
@@ -110,7 +130,11 @@ case ${1:-} in
     ;;
   fail) notify "$2" ;;
   note) say_log "$2" ;;
-  ends-in-chord) [[ $(with_held "$2" | "$here/phrase" | tr '\0' '\n' | tail -1) == [kcm]* ]] ;;
+  ends-in-chord)
+    # Prints how many chords the text would press when it ends in one, which the app counts as pressed.
+    pieces=$(with_held "$2" | "$here/phrase" | tr '\0' '\n')
+    [[ $(tail -1 <<<"$pieces") == [kcm]* ]] && grep -c '^[kcm]' <<<"$pieces"
+    ;;
   type)
     target=$(focused)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
@@ -121,7 +145,10 @@ case ${1:-} in
     phrase=${phrase%x}
     rm -f "$state/held"
     typed=
-    while IFS= read -r -d '' piece; do
+    pieces=()
+    while IFS= read -r -d '' piece; do pieces+=("$piece"); done < <(printf %s "$phrase" | "$here/phrase")
+    for ((i = 0; i < ${#pieces[@]}; i++)); do
+      piece=${pieces[$i]}
       if [[ $piece == t* ]]; then
         line=$(sed -E 's/^[[:space:],.;:…]+//; s/ +$//' <<<"${piece#t}")
         [[ -n $line && ! $line =~ ^[[:punct:][:space:]]*$ ]] || continue
@@ -150,6 +177,7 @@ case ${1:-} in
       elif [[ $piece == m* ]]; then
         say_log "monitor ${piece#m}"
         quietly "$app" monitor "${piece#m}" || notify "Could not focus monitor ${piece#m}, see $log"
+        follow
       elif [[ $piece == a* ]]; then
         found=$("$here/app" "${piece#a}")
         if [[ -n $found ]]; then
@@ -167,12 +195,9 @@ case ${1:-} in
           say_log "chord ${piece#k}"
           quietly "$app" press "${piece#k}" || notify "Could not press ${piece#k}, see $log"
         fi
-        # A chord can move Herdr's focus (cmd-shift-left), so words said after it go to the pane it landed on.
-        perl -e 'select(undef, undef, undef, 0.1)'
-        target=$(focused)
-        [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
+        follow
       fi
-    done < <(printf %s "$phrase" | "$here/phrase")
+    done
     ;;
   *) echo "usage: mouthpiece toggle" >&2; exit 2 ;;
 esac

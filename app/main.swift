@@ -296,13 +296,18 @@ func unsent(_ lines: ArraySlice<Substring>) -> [Substring] {
   return out
 }
 
-func endsInChord(_ text: String) -> Bool {
+// How many chords the text presses when it ends in one, else 0.
+func chordsAtEnd(_ text: String) -> Int {
   let task = Process()
+  let out = Pipe()
   task.executableURL = URL(fileURLWithPath: cli)
   task.arguments = ["ends-in-chord", text]
+  task.standardOutput = out
   try! task.run()
+  let printed = out.fileHandleForReading.readDataToEndOfFile()
   task.waitUntilExit()
-  return task.terminationStatus == 0
+  guard task.terminationStatus == 0 else { return 0 }
+  return Int(String(decoding: printed, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))!
 }
 
 func start() async throws {
@@ -412,9 +417,10 @@ func chordCheck() {
   let held = FileManager.default.fileExists(atPath: state.appendingPathComponent("held").path)
   guard String(line) != checked, held || text.range(of: #"\b(chord|cord|court)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
   checked = String(line)
-  guard endsInChord(text) else { return }
+  let count = chordsAtEnd(text)
+  guard count > 0 else { return }
   type(text, 1)
-  pressed += 1
+  pressed += count
 }
 
 func stop() async throws {
