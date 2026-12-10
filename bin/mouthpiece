@@ -151,7 +151,7 @@ case ${1:-} in
   ends-in-chord)
     # Prints how many chords the text would press when it ends in one, which the app counts as pressed.
     pieces=$(with_held "$2" | "$here/phrase" | tr '\0' '\n')
-    [[ $(tail -1 <<<"$pieces") == [kcm]* ]] && grep -c '^[kcm]' <<<"$pieces"
+    [[ $(tail -1 <<<"$pieces") == [kcmga]* ]] && grep -c '^[kcmga]' <<<"$pieces"
     ;;
   type)
     target=$(where)

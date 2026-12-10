@@ -112,6 +112,9 @@ court shifty	tcourt shifty
 I like that chord.	tI like that chord.
 chord .	tchord .
 Chord go to her.	aher
+Chord to go to messages	amessages
+^ chord go to her
+^ Chord toggle focus
 chord goto visual studio code. Then search	avisual studio code|t Then search
 chord clear	c
 Fix it. Court clear.	tFix it. |c
@@ -226,7 +229,7 @@ for i in "${!names[@]}"; do check "${names[$i]}" "${wants[$i]}" "$(cat "$T/out$i
 # It prints how many chords the text presses when it ends in one, and the app counts them all as pressed.
 for spec in "1|chord command shift left" "1|Fix it. Cord control c" "1|court clear" "1|chord monitor one" \
   "2|chord command backtick chord clear" "1|^ chord command backtick chord clear" "none|cord command" \
-  "none|cord go to chrome" "none|^ chord command grave" "none|^^ chord command grave"; do
+  "1|cord go to chrome" "1|chord toggle nod" "1|Chord to go to messages" "none|^ chord command grave" "none|^^ chord command grave"; do
   text=$(printf '%b' "${spec#*|}" | sed $'s/\\^/\001/g')
   got=$(fake "$repo/bin/mouthpiece" ends-in-chord "$text") || got=none
   check "ends-in-chord '${spec#*|}'" "${spec%%|*}" "$got"
