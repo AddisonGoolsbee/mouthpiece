@@ -42,6 +42,7 @@ func press(_ spec: String) -> String? {
     flags.insert(flag)
   }
   guard CGPreflightPostEventAccess() else { return "Mouthpiece needs Accessibility to press keys: System Settings, Privacy & Security, Accessibility" }
+  if let next = nextWindowShortcut(), next.code == code, next.flags == flags { return cycleWindows() }
   // Holds each modifier key down around the key, like a keyboard. With only the flags set on the key itself, macOS
   // didn't treat Cmd+` as a shortcut and Herdr typed a backtick.
   let held = modifierKeys.filter { flags.contains($0.flag) }
@@ -68,41 +69,71 @@ func press(_ spec: String) -> String? {
 @_silgen_name("_AXUIElementGetWindow")
 func axWindowID(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
-// `mouthpiece monitor 2` focuses the frontmost window on the second monitor from the left. When focus is already on that
-// monitor it raises the window at the back instead, so saying it again cycles through every window there.
-func monitor(_ number: Int) -> String? {
+func screens() -> [CGRect] {
   var count: UInt32 = 0
   CGGetActiveDisplayList(0, nil, &count)
   var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
   CGGetActiveDisplayList(count, &ids, &count)
-  let screens = ids.map { CGDisplayBounds($0) }.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
-  guard (1...screens.count).contains(number) else { return "there is no monitor \(number); this Mac has \(screens.count)" }
+  return ids.map { CGDisplayBounds($0) }.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
+}
+
+// Ordinary windows front to back, with the monitor (from the left, from 1) each one's center is on.
+func windows() -> [(id: CGWindowID, pid: pid_t, screen: Int)] {
+  let displays = screens()
   let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-  let windows: [(id: CGWindowID, pid: pid_t, screen: Int)] = info.compactMap { w in
+  return info.compactMap { w in
     guard (w[kCGWindowLayer as String] as? Int) == 0, let id = w[kCGWindowNumber as String] as? CGWindowID,
           let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
           let box = w[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box),
           frame.width >= 100, frame.height >= 100,
-          let screen = screens.firstIndex(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
+          let screen = displays.firstIndex(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
     return (id, pid, screen + 1)
   }
-  let here = windows.filter { $0.screen == number }
-  guard let front = here.first, let back = here.last else { return "no windows on monitor \(number)" }
-  let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
-  let focused = windows.first { $0.pid == active }
-  let target = focused?.screen == number ? back : front
-  let app = AXUIElementCreateApplication(target.pid)
+}
+
+func raise(_ window: (id: CGWindowID, pid: pid_t, screen: Int)) -> String? {
+  let app = AXUIElementCreateApplication(window.pid)
   var list: CFTypeRef?
   AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
   let element = (list as? [AXUIElement] ?? []).first { element in
     var id: CGWindowID = 0
-    return axWindowID(element, &id) == .success && id == target.id
+    return axWindowID(element, &id) == .success && id == window.id
   }
-  guard let element else { return "could not reach window \(target.id) through Accessibility" }
+  guard let element else { return "could not reach window \(window.id) through Accessibility" }
   AXUIElementPerformAction(element, kAXRaiseAction as CFString)
   AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
   AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
   return nil
+}
+
+// macOS's "Move focus to next window" (Cmd+` unless changed) is carried out by each app, and Herdr has none, so
+// Herdr typed a backtick. A chord matching that shortcut raises the focused app's backmost window instead, which
+// cycles through its windows in any app.
+func nextWindowShortcut() -> (code: Int, flags: CGEventFlags)? {
+  let hotkeys = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+  guard let entry = hotkeys?["27"] as? [String: Any], (entry["enabled"] as? Bool) == true,
+        let parameters = (entry["value"] as? [String: Any])?["parameters"] as? [Int], parameters.count == 3 else { return nil }
+  return (parameters[1], CGEventFlags(rawValue: UInt64(parameters[2])))
+}
+
+func cycleWindows() -> String? {
+  let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
+  let own = windows().filter { $0.pid == active }
+  guard let back = own.last, own.count > 1 else { return "the focused app has only \(own.count) window" }
+  return raise(back)
+}
+
+// `mouthpiece monitor 2` focuses the frontmost window on the second monitor from the left. When focus is already on that
+// monitor it raises the window at the back instead, so saying it again cycles through every window there.
+func monitor(_ number: Int) -> String? {
+  let count = screens().count
+  guard (1...count).contains(number) else { return "there is no monitor \(number); this Mac has \(count)" }
+  let all = windows()
+  let here = all.filter { $0.screen == number }
+  guard let front = here.first, let back = here.last else { return "no windows on monitor \(number)" }
+  let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
+  let focused = all.first { $0.pid == active }
+  return raise(focused?.screen == number ? back : front)
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "monitor" {
@@ -325,8 +356,8 @@ func chordCheck() {
   guard let line = speaking, Date().timeIntervalSince(loud) >= quiet else { return }
   let text = String(marked(line))
   let held = FileManager.default.fileExists(atPath: state.appendingPathComponent("held").path)
-  guard text != checked, held || text.range(of: #"\b(chord|cord|court)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
-  checked = text
+  guard String(line) != checked, held || text.range(of: #"\b(chord|cord|court)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
+  checked = String(line)
   guard endsInChord(text) else { return }
   type(text, 1)
   pressed += 1

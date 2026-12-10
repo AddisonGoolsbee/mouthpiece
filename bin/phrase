@@ -9,6 +9,7 @@
 # from the in-progress words: the phrase skips through that many chords, along with the words before them.
 use strict;
 use warnings;
+use List::Util qw(min);
 
 my %mods = (command => 'cmd', cmd => 'cmd', shift => 'shift', control => 'ctrl', ctrl => 'ctrl', option => 'alt', alt => 'alt', hyper => 'hyper', function => 'fn', fn => 'fn');
 my %keys = (
@@ -82,10 +83,12 @@ if ($rest =~ /$unfinished/) {
 } else {
   text($rest);
 }
+# Fewer chords than were pressed means the model reworded the line after a press, and every chord left in it has been
+# pressed already.
 if (my $skip = length $pressed) {
-  my ($done) = grep { $out[$_] =~ /^[kcm]/ && --$skip == 0 } 0 .. $#out;
-  if (defined $done) {
-    splice @out, 0, $done + 1;
+  my @chords = grep { $out[$_] =~ /^[kcm]/ } 0 .. $#out;
+  if (@chords) {
+    splice @out, 0, $chords[min($skip, scalar @chords) - 1] + 1;
   } elsif (@out && $out[-1] =~ /^h/) {
     @out = ("h$pressed$s");
   }

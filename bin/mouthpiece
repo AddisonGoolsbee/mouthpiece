@@ -84,6 +84,12 @@ clear_prompt() {
   return 1
 }
 
+# Puts a held unfinished chord in front of the phrase, after the phrase's pressed chord markers.
+with_held() {
+  local marks=${1%%[!$'\001']*}
+  if [[ -f $state/held ]]; then printf %s "$marks$(<"$state/held") ${1#"$marks"}"; else printf %s "$1"; fi
+}
+
 quietly() {
   local out
   out=$("$@" 2>&1) || { say_log "$out"; return 1; }
@@ -104,17 +110,14 @@ case ${1:-} in
     ;;
   fail) notify "$2" ;;
   note) say_log "$2" ;;
-  ends-in-chord) [[ $(printf %s "$(cat "$state/held" 2>/dev/null) $2" | "$here/phrase" | tr '\0' '\n' | tail -1) == [kcm]* ]] ;;
+  ends-in-chord) [[ $(with_held "$2" | "$here/phrase" | tr '\0' '\n' | tail -1) == [kcm]* ]] ;;
   type)
     target=$(focused)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
     logged=${2//$'\n'/\\n}
     say_log "$target ($3, ${4}s after quiet): ${logged//$'\001'/[pressed] }"
-    phrase=$2
-    if [[ -f $state/held ]]; then
-      phrase="$(<"$state/held") $phrase"
-      rm "$state/held"
-    fi
+    phrase=$(with_held "$2")
+    rm -f "$state/held"
     typed=
     while IFS= read -r -d '' piece; do
       if [[ $piece == t* ]]; then
