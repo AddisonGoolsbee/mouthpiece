@@ -104,9 +104,14 @@ func fail(_ message: String) {
 // Lines are typed from the in-progress words as soon as a line break is settled: followed by more words, or at the end
 // with the mic quiet for a moment after it, since the model can still turn a trailing "new line" back into words. The
 // final result then skips the lines already typed. Forcing the model to finalize instead garbled the words after it.
+// A chord at the end of the in-progress words goes the same way once the mic is quiet: `handed` counts the letters
+// already handed over from the line being spoken, and whatever is typed from that line next skips them.
 let quiet = 0.25
 var sent = 0
 var trailing: [Substring]?
+var speaking: Substring?
+var handed = 0
+var checked = ""
 var noise = -70.0
 var loud = Date()
 
@@ -126,6 +131,34 @@ func heard(_ buffer: AVAudioPCMBuffer) {
   }
 }
 
+func letters(_ text: Substring) -> Int { text.filter { $0.isLetter || $0.isNumber }.count }
+
+func skip(_ line: Substring, _ count: Int) -> Substring {
+  var left = count
+  var i = line.startIndex
+  while left > 0, i < line.endIndex {
+    if line[i].isLetter || line[i].isNumber { left -= 1 }
+    i = line.index(after: i)
+  }
+  return line[i...]
+}
+
+func unsent(_ lines: ArraySlice<Substring>) -> [Substring] {
+  var out = Array(lines)
+  if let line = out.first { out[0] = skip(line, handed) }
+  handed = 0
+  return out
+}
+
+func endsInChord(_ text: String) -> Bool {
+  let task = Process()
+  task.executableURL = URL(fileURLWithPath: cli)
+  task.arguments = ["ends-in-chord", text]
+  try! task.run()
+  task.waitUntilExit()
+  return task.terminationStatus == 0
+}
+
 func start() async throws {
   let transcriber = DictationTranscriber(locale: Locale(identifier: "en-US"), contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.transcriptionConfidence])
   if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
@@ -139,6 +172,8 @@ func start() async throws {
   analyzer = speech
   sent = 0
   trailing = nil
+  speaking = nil
+  handed = 0
   Task { @MainActor in
     do {
       for try await result in transcriber.results {
@@ -147,20 +182,23 @@ func start() async throws {
         let scores = result.text.runs.compactMap { $0[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] }
         if result.isFinal {
           trailing = nil
+          speaking = nil
+          checked = ""
           if sent > breaks {
             sent -= breaks
           } else {
-            let rest = lines[sent...].joined(separator: "\n")
+            let rest = unsent(lines[sent...]).joined(separator: "\n")
             sent = 0
             if !rest.isEmpty { type(rest, scores.min() ?? 0) }
           }
         } else {
           let settled = lines[breaks].isEmpty ? breaks - 1 : breaks
           if settled > sent {
-            type(lines[sent..<settled].map { $0 + "\n" }.joined(), scores.min() ?? 0)
+            type(unsent(lines[sent..<settled]).map { $0 + "\n" }.joined(), scores.min() ?? 0)
             sent = settled
           }
           trailing = lines[breaks].isEmpty && breaks > sent ? lines : nil
+          speaking = lines[breaks].isEmpty ? nil : lines[breaks]
         }
       }
     } catch {
@@ -169,7 +207,7 @@ func start() async throws {
   }
   try await speech.start(inputSequence: stream)
   try record(format, continuation)
-  let timer = Timer(timeInterval: 0.05, repeats: true) { _ in newlineCheck() }
+  let timer = Timer(timeInterval: 0.05, repeats: true) { _ in newlineCheck(); chordCheck() }
   RunLoop.main.add(timer, forMode: .common)
   ticks = timer
 }
@@ -203,8 +241,18 @@ func record(_ format: AVAudioFormat, _ continuation: AsyncStream<AnalyzerInput>.
 func newlineCheck() {
   guard let lines = trailing, Date().timeIntervalSince(loud) >= quiet else { return }
   trailing = nil
-  type(lines[sent..<(lines.count - 1)].map { $0 + "\n" }.joined(), 1)
+  type(unsent(lines[sent..<(lines.count - 1)]).map { $0 + "\n" }.joined(), 1)
   sent = lines.count - 1
+}
+
+func chordCheck() {
+  guard let line = speaking, Date().timeIntervalSince(loud) >= quiet else { return }
+  let tail = String(skip(line, handed))
+  guard tail != checked, tail.range(of: #"\b(chord|cord)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return }
+  checked = tail
+  guard endsInChord(tail) else { return }
+  type(tail, 1)
+  handed += letters(Substring(tail))
 }
 
 func stop() async throws {

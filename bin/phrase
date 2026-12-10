@@ -15,7 +15,8 @@ my %keys = (
   up => 'up', down => 'down', left => 'left', right => 'right',
   comma => ',', period => '.', dot => '.', slash => '/', backslash => '\\', semicolon => ';', quote => "'", apostrophe => "'",
   minus => '-', dash => '-', hyphen => '-', equals => '=', equal => '=', plus => '=',
-  'left bracket' => '[', 'open bracket' => '[', 'right bracket' => ']', 'close bracket' => ']', backtick => '`', grave => '`',
+  'left bracket' => '[', 'open bracket' => '[', 'right bracket' => ']', 'close bracket' => ']',
+  backtick => '`', 'back tick' => '`', tick => '`', accent => '`', 'grave accent' => '`', grave => '`',
   zero => 0, one => 1, two => 2, three => 3, four => 4, five => 5, six => 6, seven => 7, eight => 8, nine => 9,
   bee => 'b', be => 'b', see => 'c', sea => 'c', dee => 'd', ef => 'f', gee => 'g', aitch => 'h', eye => 'i', jay => 'j',
   kay => 'k', el => 'l', em => 'm', en => 'n', oh => 'o', pee => 'p', pea => 'p', queue => 'q', cue => 'q', are => 'r',
@@ -40,7 +41,7 @@ sub text {
   my @lines = split /\n/, shift, -1;
   for my $i (0 .. $#lines) {
     print "n\0" if $i;
-    print "t$lines[$i]\0" if $lines[$i] ne '';
+    print "t$lines[$i]\0" if $lines[$i] =~ /[^\s[:punct:]]/;
   }
 }
 

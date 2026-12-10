@@ -80,6 +80,7 @@ case ${1:-} in
     ;;
   fail) notify "$2" ;;
   note) say_log "$2" ;;
+  ends-in-chord) [[ $(printf %s "$2" | "$here/phrase" | tr '\0' '\n' | tail -1) == k* ]] ;;
   type)
     target=$(focused)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
