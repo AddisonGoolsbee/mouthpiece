@@ -43,6 +43,23 @@ shown() {
   return 1
 }
 
+# Karabiner only sees the physical keyboard, so a posted chord never reaches its rules. A chord that one of its rules
+# binds, like hyper-g, runs that rule's shell command instead.
+karabiner() {
+  jq -r --arg spec "$1" '
+    ($spec | capture("^(?<held>([a-z]+-)*)(?<key>.+)$")) as $c
+    | ({space: "spacebar", enter: "return_or_enter", delete: "delete_or_backspace", forwarddelete: "delete_forward",
+        left: "left_arrow", right: "right_arrow", up: "up_arrow", down: "down_arrow", pageup: "page_up", pagedown: "page_down",
+        ",": "comma", ".": "period", "/": "slash", "\\": "backslash", ";": "semicolon", "'\''": "quote", "-": "hyphen",
+        "=": "equal_sign", "[": "open_bracket", "]": "close_bracket", "`": "grave_accent_and_tilde"}[$c.key] // $c.key) as $key
+    | ([$c.held | split("-")[] | select(. != "")
+        | {cmd: ["command"], ctrl: ["control"], alt: ["option"], shift: ["shift"], fn: ["fn"], hyper: ["command", "control", "option", "shift"]}[.][]]
+       | unique) as $held
+    | .profiles[] | select(.selected) | .complex_modifications.rules[].manipulators[]
+    | select(.from.key_code == $key and ((.from.modifiers.mandatory // []) | unique) == $held)
+    | .to[] | .shell_command // empty' "$HOME/.config/karabiner/karabiner.json" | head -1
+}
+
 quietly() {
   local out
   out=$("$@" 2>&1) || { say_log "$out"; return 1; }
@@ -84,8 +101,14 @@ case ${1:-} in
       if [[ $piece == n ]]; then
         quietly "$ui" do terminal.press "$(jq -cn --arg t "$target" '{terminal: $t, key: "enter"}')" || notify "Could not press Enter in $target"
       else
-        say_log "chord ${piece#k}"
-        quietly "$app" press "${piece#k}" || notify "Could not press ${piece#k}, see $log"
+        rule=$(karabiner "${piece#k}")
+        if [[ -n $rule ]]; then
+          say_log "chord ${piece#k} runs Karabiner's $rule"
+          quietly sh -c "$rule" || notify "Karabiner's $rule failed, see $log"
+        else
+          say_log "chord ${piece#k}"
+          quietly "$app" press "${piece#k}" || notify "Could not press ${piece#k}, see $log"
+        fi
         # A chord can move Herdr's focus (cmd-shift-left), so words said after it go to the pane it landed on.
         perl -e 'select(undef, undef, undef, 0.1)'
         target=$(focused)

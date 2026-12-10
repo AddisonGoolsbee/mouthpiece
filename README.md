@@ -10,6 +10,8 @@ Transcription is Apple's on-device `DictationTranscriber` (the model behind syst
 
 Chords are posted to the focused app like real key presses, so they need Accessibility for Mouthpiece.app in System Settings, Privacy & Security.
 
+Karabiner only sees the physical keyboard, so a posted chord never reaches its rules. A chord that a Karabiner rule binds to a shell command, like "chord hyper g" for Hyper+G, runs that command instead of pressing the keys. Saying "chord hyper m" stops listening.
+
 ### Layout
 
 - `app/main.swift`: Mouthpiece.app, a menu-less app run by a LaunchAgent. It owns the microphone and Accessibility grants, listens while toggled on, and hands each finished phrase to `mouthpiece type`. `Mouthpiece.app/Contents/MacOS/mouthpiece press cmd-shift-left` posts one key combination.
