@@ -100,6 +100,14 @@ case ${1:-} in
       rm -f "$state/open"
       if [[ $piece == n ]]; then
         quietly "$ui" do terminal.press "$(jq -cn --arg t "$target" '{terminal: $t, key: "enter"}')" || notify "Could not press Enter in $target"
+      elif [[ $piece == a* ]]; then
+        found=$("$here/app" "${piece#a}")
+        if [[ -n $found ]]; then
+          say_log "go to ${piece#a}: ${found%%$'\t'*}"
+          quietly open "${found#*$'\t'}" || notify "Could not open ${found%%$'\t'*}, see $log"
+        else
+          notify "No app sounds like ${piece#a}"
+        fi
       else
         rule=$(karabiner "${piece#k}")
         if [[ -n $rule ]]; then

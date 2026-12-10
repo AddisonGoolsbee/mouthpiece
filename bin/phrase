@@ -1,8 +1,9 @@
 #!/usr/bin/perl
 # Splits a dictated phrase into pieces for `mouthpiece type`, each ended by a NUL: "t" and text to type, "n" for Enter
-# in the pane, or "k" and a key combination such as cmd-shift-left for whichever app is focused. A combination is
-# "chord" (or "cord", as the model often hears it) followed by any modifiers and exactly one key. Anything else after
-# "chord" stays text, so a misheard chord shows up as words instead of pressing something.
+# in the pane, "k" and a key combination such as cmd-shift-left for whichever app is focused, or "a" and the spoken name
+# of an app to switch to. A combination is "chord" (or "cord", as the model often hears it) followed by any modifiers
+# and exactly one key; "chord go to" is followed by an app name up to the next punctuation. Anything else after "chord"
+# stays text, so a misheard chord shows up as words instead of pressing something.
 use strict;
 use warnings;
 
@@ -28,7 +29,7 @@ my $key = join '|', map { s/ /[\\s-]+/gr } sort { length $b <=> length $a } keys
 my $sep = qr/[\s,.;:!?+-]+/;
 # The model writes some spoken punctuation as the symbol itself, so "chord command comma" can arrive as "Chord command,".
 my $sym = qr{[,./;'=\[\]`\\-]};
-my $chord = qr/\b(?:chord|cord)\b((?:$sep(?:$mod)\b)*)(?:$sep($key)\b|\s*($sym))[.,!?;:]*/i;
+my $chord = qr/\b(?:chord|cord)\b(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|(?<held>(?:$sep(?:$mod)\b)*)(?:$sep(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
 
 local $/;
 my $s = <STDIN>;
@@ -45,12 +46,16 @@ sub text {
 
 my $at = 0;
 while ($s =~ /$chord/g) {
-  my ($start, $end, $held, $named, $symbol) = ($-[0], $+[0], $1, $2, $3);
-  next if defined $symbol && $held eq '';
+  my ($start, $end, %got) = ($-[0], $+[0], %+);
+  next if defined $got{symbol} && $got{held} eq '';
   text(substr $s, $at, $start - $at);
-  my @combo = map { $mods{lc $_} } $held =~ /\b($mod)\b/gi;
-  push @combo, defined $named ? $keys{lc($named) =~ s/[\s-]+/ /gr} : $symbol;
-  print 'k', join('-', @combo), "\0";
+  if (defined $got{app}) {
+    print "a$got{app}\0";
+  } else {
+    my @combo = map { $mods{lc $_} } $got{held} =~ /\b($mod)\b/gi;
+    push @combo, defined $got{named} ? $keys{lc($got{named}) =~ s/[\s-]+/ /gr} : $got{symbol};
+    print 'k', join('-', @combo), "\0";
+  }
   $at = $end;
 }
 text(substr $s, $at);

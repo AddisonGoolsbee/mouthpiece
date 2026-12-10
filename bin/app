@@ -1,0 +1,67 @@
+#!/usr/bin/perl
+# Prints the installed app whose name sounds closest to the spoken words, for "chord go to <app>": its name, a tab and
+# its path. Prints nothing when no app is close. Apps a LaunchAgent runs, like Mouthpiece itself, are left out, since
+# opening one starts a second copy.
+use strict;
+use warnings;
+use List::Util qw(max min);
+
+my $home = $ENV{HOME};
+my %background;
+for my $agent (glob "$home/Library/LaunchAgents/*.plist") {
+  open my $fh, '<', $agent or next;
+  my $plist = do { local $/; <$fh> };
+  $background{$1} = 1 while $plist =~ m{/([^/<]+)\.app/Contents/MacOS}g;
+}
+my %apps;
+for my $dir ('/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities', "$home/Applications", '/System/Library/CoreServices') {
+  for my $path (glob "'$dir'/*.app") {
+    my ($name) = $path =~ m{([^/]+)\.app$};
+    next if $background{$name} || $dir eq '/System/Library/CoreServices' && $name ne 'Finder';
+    $apps{$name} //= $path;
+  }
+}
+
+sub jaro_winkler {
+  my ($s, $t) = @_;
+  my ($n, $m) = (length $s, length $t);
+  return 0 unless $n && $m;
+  my $window = max(0, int(max($n, $m) / 2) - 1);
+  my (@sm, @tm);
+  my $matches = 0;
+  for my $i (0 .. $n - 1) {
+    for my $j (max(0, $i - $window) .. min($m - 1, $i + $window)) {
+      next if $tm[$j] || substr($s, $i, 1) ne substr($t, $j, 1);
+      ($sm[$i], $tm[$j]) = (1, 1);
+      $matches++;
+      last;
+    }
+  }
+  return 0 unless $matches;
+  my @a = map { substr $s, $_, 1 } grep { $sm[$_] } 0 .. $n - 1;
+  my @b = map { substr $t, $_, 1 } grep { $tm[$_] } 0 .. $m - 1;
+  my $swaps = grep { $a[$_] ne $b[$_] } 0 .. $#a;
+  my $jaro = ($matches / $n + $matches / $m + ($matches - $swaps / 2) / $matches) / 3;
+  my $prefix = 0;
+  $prefix++ while $prefix < min(4, $n, $m) && substr($s, $prefix, 1) eq substr($t, $prefix, 1);
+  return $jaro + $prefix * 0.1 * (1 - $jaro);
+}
+
+# Each app answers to its whole name, its initials with the last word ("vs code"), and less surely to each word of it,
+# which alone matched "nod" to Keep Talking and Nobody Explodes.
+sub score {
+  my ($said, $name) = @_;
+  my @words = grep { length } split /[^a-z0-9]+/, lc $name;
+  my @whole = (join '', @words);
+  push @whole, join('', map { substr $_, 0, 1 } @words[0 .. $#words - 1]) . $words[-1] if @words > 1;
+  return max((map { jaro_winkler($said, $_) } @whole), (map { jaro_winkler($said, $_) - 0.05 } grep { length > 2 } @words));
+}
+
+my $said = join '', grep { length } split /[^a-z0-9]+/, lc(join ' ', @ARGV) =~ s/^\W*(?:the|an?|my)\b//r;
+exit unless length $said;
+my ($best, $score) = ('', 0);
+for my $name (sort { length $a <=> length $b || $a cmp $b } keys %apps) {
+  my $s = score($said, $name);
+  ($best, $score) = ($name, $s) if $s > $score;
+}
+print "$best\t$apps{$best}\n" if $score >= 0.85;

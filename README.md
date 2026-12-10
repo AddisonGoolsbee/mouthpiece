@@ -12,11 +12,14 @@ Chords are posted to the focused app like real key presses, so they need Accessi
 
 Karabiner only sees the physical keyboard, so a posted chord never reaches its rules. A chord that a Karabiner rule binds to a shell command, like "chord hyper g" for Hyper+G, runs that command instead of pressing the keys. Saying "chord hyper m" stops listening.
 
+"chord go to chrome" switches to the installed app whose name sounds closest, so "chord go to her" finds Herdr and "chord go to vs code" finds Visual Studio Code. The name runs to the next punctuation. Single words of a longer name count a little less than the whole name, and nothing opens (you get a notification) when no app is close. Apps a LaunchAgent runs, like Mouthpiece itself, are left out.
+
 ### Layout
 
 - `app/main.swift`: Mouthpiece.app, a menu-less app run by a LaunchAgent. It owns the microphone and Accessibility grants, listens while toggled on, and hands each finished phrase to `mouthpiece type`. `Mouthpiece.app/Contents/MacOS/mouthpiece press cmd-shift-left` posts one key combination.
 - `bin/mouthpiece`: `mouthpiece toggle` starts or stops listening (SIGUSR1/SIGUSR2 to the app). `mouthpiece type` types a phrase into the focused pane through `herdr-app`, presses Enter for each line break and presses each chord.
-- `bin/phrase`: splits a phrase into text, Enter and chord pieces.
+- `bin/phrase`: splits a phrase into text, Enter, chord and go to pieces.
+- `bin/app`: finds the installed app whose name sounds closest to spoken words.
 - `launchd/com.adgoolsb.mouthpiece.plist`: the LaunchAgent, with `{HOME}` filled in by setup.
 - `setup.sh`: idempotent install. Links `~/.local/bin/mouthpiece`, installs the LaunchAgent, and rebuilds the app when its source changes.
 
