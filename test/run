@@ -202,7 +202,7 @@ type_case "chord held across phrases" "press:cmd-shift-right" $'Cord command \ns
 type_case "Karabiner rule" "karabiner:g" 'chord hyper g'
 type_case "pressed chord not pressed again" "" '^ chord command grave'
 type_case "second of two pressed chords skipped too" "" '^^ chord command backtick chord clear' 'printf abc >"$H/prompt"'
-type_case "go to" "open:$T/apps/Herdr.app" 'chord go to her'
+type_case "go to flashes the app's window" "open:$T/apps/Herdr.app|flash-app:$T/apps/Herdr.app" 'chord go to her'
 type_case "go to unknown app" "notify:No app sounds like banana" 'chord go to banana'
 type_case "monitor" "monitor:2" 'chord monitor two'
 type_case "laptop" "monitor:laptop" 'Cord laptop.'

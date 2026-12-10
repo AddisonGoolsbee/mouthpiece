@@ -224,6 +224,7 @@ case ${1:-} in
         if [[ -n $found ]]; then
           say_log "go to ${piece#a}: ${found%%$'\t'*}"
           quietly open "${found#*$'\t'}" || notify "Could not open ${found%%$'\t'*}, see $log"
+          quietly "$app" flash-app "${found#*$'\t'}"
         else
           notify "No app sounds like ${piece#a}"
         fi

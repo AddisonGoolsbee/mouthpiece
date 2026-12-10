@@ -154,18 +154,46 @@ func flash(_ display: CGDirectDisplayID) {
   flash(screen.frame, .systemGreen)
 }
 
+func frontWindow(of pid: pid_t) -> NSRect? {
+  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  guard let box = info.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid })?[kCGWindowBounds as String] as? NSDictionary,
+        let frame = CGRect(dictionaryRepresentation: box) else { return nil }
+  // Window bounds count down from the top of the main display; AppKit counts up from its bottom.
+  let top = NSScreen.screens[0].frame.height
+  return NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+}
+
 // `mouthpiece flash-window focus|herdr` flashes the window dictation now types into after a mode switch: the focused
 // app's front window in blue, or Herdr's front window in green.
 func flashWindow(_ mode: String) -> String? {
   let app = mode == "focus" ? NSWorkspace.shared.frontmostApplication : NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").first
   guard let pid = app?.processIdentifier else { return "no \(mode == "focus" ? "focused app" : "Herdr") running" }
-  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-  guard let box = info.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid })?[kCGWindowBounds as String] as? NSDictionary,
-        let frame = CGRect(dictionaryRepresentation: box) else { return "no window to flash" }
-  // Window bounds count down from the top of the main display; AppKit counts up from its bottom.
-  let top = NSScreen.screens[0].frame.height
-  flash(NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height), mode == "focus" ? .systemBlue : .systemGreen)
+  guard let frame = frontWindow(of: pid) else { return "no window to flash" }
+  flash(frame, mode == "focus" ? .systemBlue : .systemGreen)
   return nil
+}
+
+// `mouthpiece flash-app /Applications/X.app` flashes the front window of the app "chord go to" just opened, waiting up
+// to 2 s for an app that's still launching to show one.
+func flashApp(_ path: String) -> String? {
+  let wanted = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+  for _ in 0..<40 {
+    let app = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.resolvingSymlinksInPath() == wanted }
+    if let pid = app?.processIdentifier, let frame = frontWindow(of: pid) {
+      flash(frame, .systemGreen)
+      return nil
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  }
+  return "\(wanted.lastPathComponent) showed no window to flash"
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "flash-app" {
+  if let error = flashApp(CommandLine.arguments[2]) {
+    FileHandle.standardError.write(Data((error + "\n").utf8))
+    exit(1)
+  }
+  exit(0)
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "flash-window" {
