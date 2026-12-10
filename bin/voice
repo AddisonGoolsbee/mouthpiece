@@ -78,9 +78,7 @@ case ${1:-} in
       fi
       [[ $text == *$'\n'* ]] || break
       [[ -z $typed ]] || shown "$target" "$typed" || { notify "Typed words never showed in $target, Enter not pressed"; break; }
-      # hc keys returns about 3 s after the Enter on an agent pane, once the agent's status changes. Nothing waits for that.
-      { quietly "$HOME/.local/bin/hc" keys "$target" enter || notify "Could not press Enter in $target"; } &
-      sleep 0.1
+      quietly "$ui" do terminal.press "$(jq -cn --arg t "$target" '{terminal: $t, key: "enter"}')" || notify "Could not press Enter in $target"
       rm -f "$state/open"
       text=${text#*$'\n'}
     done
