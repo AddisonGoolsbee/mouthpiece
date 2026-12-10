@@ -7,7 +7,8 @@ try! FileManager.default.createDirectory(at: state, withIntermediateDirectories:
 try! String(getpid()).write(to: state.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
 try? FileManager.default.removeItem(at: state.appendingPathComponent("listening"))
 let cli = CommandLine.arguments[1]
-let engine = AVAudioEngine()
+var mic: AudioQueueRef?
+var ticks: Timer?
 let work = DispatchQueue(label: "voice.work")
 var listening = false
 var feed: AsyncStream<AnalyzerInput>.Continuation?
@@ -39,17 +40,22 @@ func fail(_ message: String) {
 // Lines are typed from the in-progress words as soon as a line break is settled: followed by more words, or at the end
 // with the mic quiet for a moment after it, since the model can still turn a trailing "new line" back into words. The
 // final result then skips the lines already typed. Forcing the model to finalize instead garbled the words after it.
-let quiet = 0.4
+let quiet = 0.25
 var sent = 0
 var trailing: [Substring]?
 var noise = -70.0
 var loud = Date()
 
 func heard(_ buffer: AVAudioPCMBuffer) {
-  guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
-  var sum: Float = 0
-  for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
-  let db = max(10 * log10(Double(sum / Float(buffer.frameLength)) + 1e-10), -70)
+  let frames = Int(buffer.frameLength)
+  guard frames > 0 else { return }
+  var sum = 0.0
+  if let samples = buffer.int16ChannelData?[0] {
+    for i in 0..<frames { let x = Double(samples[i]) / 32768; sum += x * x }
+  } else if let samples = buffer.floatChannelData?[0] {
+    for i in 0..<frames { sum += Double(samples[i] * samples[i]) }
+  }
+  let db = max(10 * log10(sum / Double(frames) + 1e-10), -70)
   DispatchQueue.main.async {
     noise = db < noise ? db : noise + 0.05
     if db > noise + 15 { loud = Date() }
@@ -62,9 +68,7 @@ func start() async throws {
     try await install.downloadAndInstall()
   }
   let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: .medium), reportResults: false)
-  let mic = engine.inputNode.outputFormat(forBus: 0)
-  guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber, detector], considering: mic),
-        let converter = AVAudioConverter(from: mic, to: format) else { throw CocoaError(.featureUnsupported) }
+  guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber, detector]) else { throw CocoaError(.featureUnsupported) }
   let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
   let speech = SpeechAnalyzer(modules: [transcriber, detector])
   feed = continuation
@@ -100,24 +104,34 @@ func start() async throws {
     }
   }
   try await speech.start(inputSequence: stream)
-  engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: mic) { buffer, _ in
-    heard(buffer)
-    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / mic.sampleRate) + 1
-    guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-    var used = false
-    converter.convert(to: out, error: nil) { _, status in
-      if used {
-        status.pointee = .noDataNow
-        return nil
-      }
-      used = true
-      status.pointee = .haveData
-      return buffer
+  try record(format, continuation)
+  ticks = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in newlineCheck() }
+}
+
+// An input-only audio queue in the model's own format (16 kHz mono). AVAudioEngine opened the speakers alongside the mic
+// and kept coreaudiod at about 11% CPU while listening, and needed a sample rate converter on top.
+func record(_ format: AVAudioFormat, _ continuation: AsyncStream<AnalyzerInput>.Continuation) throws {
+  let bytes = format.streamDescription.pointee.mBytesPerFrame
+  var queue: AudioQueueRef?
+  var status = AudioQueueNewInputWithDispatchQueue(&queue, format.streamDescription, 0, DispatchQueue(label: "voice.mic")) { queue, buffer, _, _, _ in
+    let frames = buffer.pointee.mAudioDataByteSize / bytes
+    if frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) {
+      pcm.frameLength = frames
+      memcpy(pcm.mutableAudioBufferList.pointee.mBuffers.mData, buffer.pointee.mAudioData, Int(buffer.pointee.mAudioDataByteSize))
+      heard(pcm)
+      continuation.yield(AnalyzerInput(buffer: pcm))
     }
-    continuation.yield(AnalyzerInput(buffer: out))
+    AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
   }
-  engine.prepare()
-  try engine.start()
+  guard status == noErr, let queue else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+  mic = queue
+  for _ in 0..<3 {
+    var buffer: AudioQueueBufferRef?
+    AudioQueueAllocateBuffer(queue, UInt32(format.sampleRate / 10) * bytes, &buffer)
+    if let buffer { AudioQueueEnqueueBuffer(queue, buffer, 0, nil) }
+  }
+  status = AudioQueueStart(queue, nil)
+  guard status == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
 }
 
 func newlineCheck() {
@@ -128,8 +142,13 @@ func newlineCheck() {
 }
 
 func stop() async throws {
-  engine.inputNode.removeTap(onBus: 0)
-  engine.stop()
+  ticks?.invalidate()
+  ticks = nil
+  if let queue = mic {
+    AudioQueueStop(queue, true)
+    AudioQueueDispose(queue, true)
+    mic = nil
+  }
   feed?.finish()
   feed = nil
   try await analyzer?.finalizeAndFinishThroughEndOfInput()
@@ -164,5 +183,4 @@ onStop.setEventHandler {
   then("could not stop cleanly") { try await stop() }
 }
 onStop.resume()
-Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in newlineCheck() }
 RunLoop.main.run()
