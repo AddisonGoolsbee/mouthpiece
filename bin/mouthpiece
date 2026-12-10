@@ -62,7 +62,7 @@ karabiner() {
 
 # The one place a key goes to a pane, so a rename of Herdr's key command is a one-line change.
 pane_key() {
-  quietly "$ui" do terminal.press "$(jq -cn --arg t "$1" --arg k "$2" '{terminal: $t, key: $k}')"
+  quietly "$ui" do terminal.send_key "$(jq -cn --arg t "$1" --arg k "$2" '{terminal: $t, keys: $k}')"
 }
 
 quietly() {
