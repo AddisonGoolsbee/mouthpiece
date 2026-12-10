@@ -17,6 +17,8 @@ want=$(cat "$here/app/main.swift" "$here/app/Info.plist" | shasum -a 256 | cut -
 if [[ ! -d $app || ! -f $stamp || $(<$stamp) != $want ]]; then
   "$here/app/build.sh"
   print -r -- $want > "$stamp"
+  state=$HOME/.local/state/voice
+  [[ -f $state/listening ]] && touch "$state/resume"
   launchctl kickstart -k "gui/$(id -u)/$label" 2>/dev/null || true
   echo "voice setup: rebuilt Voice.app; allow it the microphone when macOS asks"
 fi

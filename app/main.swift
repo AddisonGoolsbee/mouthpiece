@@ -6,6 +6,9 @@ let state = FileManager.default.homeDirectoryForCurrentUser.appendingPathCompone
 try! FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
 try! String(getpid()).write(to: state.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
 try? FileManager.default.removeItem(at: state.appendingPathComponent("listening"))
+// setup.sh leaves this when it restarts the app mid listening, so a rebuild picks up where it left off. A crash or a
+// login starts quiet.
+let resume = (try? FileManager.default.removeItem(at: state.appendingPathComponent("resume"))) != nil
 let cli = CommandLine.arguments[1]
 var mic: AudioQueueRef?
 var ticks: Timer?
@@ -24,6 +27,15 @@ func type(_ text: String, _ confidence: Double) {
     task.arguments = ["type", text, String(format: "%.2f", confidence), String(format: "%.1f", lag)]
     try! task.run()
     task.waitUntilExit()
+  }
+}
+
+func note(_ message: String) {
+  work.async {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: cli)
+    task.arguments = ["note", message]
+    try! task.run()
   }
 }
 
@@ -105,7 +117,9 @@ func start() async throws {
   }
   try await speech.start(inputSequence: stream)
   try record(format, continuation)
-  ticks = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in newlineCheck() }
+  let timer = Timer(timeInterval: 0.05, repeats: true) { _ in newlineCheck() }
+  RunLoop.main.add(timer, forMode: .common)
+  ticks = timer
 }
 
 // An input-only audio queue in the model's own format (16 kHz mono). AVAudioEngine opened the speakers alongside the mic
@@ -183,4 +197,10 @@ onStop.setEventHandler {
   then("could not stop cleanly") { try await stop() }
 }
 onStop.resume()
+if resume {
+  FileManager.default.createFile(atPath: state.appendingPathComponent("listening").path, contents: nil)
+  listening = true
+  then("could not start listening") { try await start() }
+  note("listening again after restart")
+}
 RunLoop.main.run()
