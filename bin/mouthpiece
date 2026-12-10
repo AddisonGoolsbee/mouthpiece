@@ -199,7 +199,7 @@ case ${1:-} in
           clear_prompt "$target" || notify "Could not clear the prompt in $target"
         fi
       elif [[ $piece == g* ]]; then
-        thing=$("$here/app" --among focus,herdr,nod,awake "${piece#g}")
+        thing=$("$here/app" --among focus,herdr,nod,keepalive "${piece#g}")
         say_log "toggle ${piece#g}: ${thing:-nothing}"
         case $thing in
           focus | herdr)
@@ -208,9 +208,9 @@ case ${1:-} in
             [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
             ;;
           nod) quietly "$HOME/.local/bin/nod" toggle || notify "Could not toggle nod, see $log" ;;
-          awake)
-            if [[ -f $HOME/.local/state/awake ]]; then turn=off; else turn=on; fi
-            quietly "$HOME/.local/bin/awake" "$turn" || notify "Could not turn awake $turn, see $log"
+          keepalive)
+            if [[ -f $HOME/.local/state/keepalive ]]; then turn=off; else turn=on; fi
+            quietly "$HOME/.local/bin/keepalive" "$turn" || notify "Could not turn keepalive $turn, see $log"
             ;;
           *) notify "Nothing to toggle called ${piece#g}" ;;
         esac

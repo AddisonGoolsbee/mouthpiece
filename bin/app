@@ -6,7 +6,7 @@ use strict;
 use warnings;
 use List::Util qw(max min);
 
-# `app --among focus,nod,awake WORDS` prints the closest of those names instead, matched more loosely, since there are
+# `app --among focus,nod,keepalive WORDS` prints the closest of those names instead, matched more loosely, since there are
 # only a few to tell apart.
 my @among;
 if (@ARGV && $ARGV[0] eq '--among') {
