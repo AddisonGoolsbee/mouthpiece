@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # Splits a dictated phrase into pieces for `mouthpiece type`, each ended by a NUL: "t" and text to type, "n" for Enter
 # in the pane, "k" and a key combination such as cmd-shift-left for whichever app is focused, "a" and the spoken name
-# of an app to switch to, "c" to clear the pane's unsent prompt, or "h" and an unfinished chord at the end of the
+# of an app to switch to, "c" to clear the pane's unsent prompt, "m" and a monitor number to focus, or "h" and an unfinished chord at the end of the
 # phrase, which the model sometimes finalizes apart from its key, to put in front of the next phrase. A combination is
 # "chord" (or "cord" or "court", as the model often hears it) followed by any modifiers and exactly one key; "chord go
 # to" is followed by an app name up to the next punctuation. Anything else after "chord" stays text, so a misheard chord
@@ -38,8 +38,8 @@ my $sym = qr{[,./;'=\[\]`\\-]};
 # The model sometimes glues a modifier to its key ("Cord hyperspace"), so a modifier may run straight into a key name
 # of three letters or more.
 my $glued = qr/(?:$sep|(?<=[a-z]))/i;
-my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
-my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:${sep}go[\s-]*to\b)?[\s,]*\z/i;
+my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
+my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:${sep}go[\s-]*to\b|${sep}monitor\b)?[\s,]*\z/i;
 
 local $/;
 my $s = <STDIN>;
@@ -66,6 +66,8 @@ while ($s =~ /$chord/g) {
     push @out, "a$got{app}";
   } elsif (defined $got{clear}) {
     push @out, "c";
+  } elsif (defined $got{monitor}) {
+    push @out, "m" . ($got{monitor} =~ /\d/ ? $got{monitor} : $keys{lc $got{monitor}});
   } else {
     my @combo = map { $mods{lc $_} } $got{held} =~ /\b($mod)\b/gi;
     push @combo, defined $got{named} ? $keys{lc($got{named}) =~ s/[\s-]+/ /gr} : $got{symbol};
@@ -81,7 +83,7 @@ if ($rest =~ /$unfinished/) {
   text($rest);
 }
 if (my $skip = length $pressed) {
-  my ($done) = grep { $out[$_] =~ /^[kc]/ && --$skip == 0 } 0 .. $#out;
+  my ($done) = grep { $out[$_] =~ /^[kcm]/ && --$skip == 0 } 0 .. $#out;
   if (defined $done) {
     splice @out, 0, $done + 1;
   } elsif (@out && $out[-1] =~ /^h/) {

@@ -65,6 +65,54 @@ func press(_ spec: String) -> String? {
   return nil
 }
 
+@_silgen_name("_AXUIElementGetWindow")
+func axWindowID(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+// `mouthpiece monitor 2` focuses the frontmost window on the second monitor from the left. When focus is already on that
+// monitor it raises the window at the back instead, so saying it again cycles through every window there.
+func monitor(_ number: Int) -> String? {
+  var count: UInt32 = 0
+  CGGetActiveDisplayList(0, nil, &count)
+  var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+  CGGetActiveDisplayList(count, &ids, &count)
+  let screens = ids.map { CGDisplayBounds($0) }.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
+  guard (1...screens.count).contains(number) else { return "there is no monitor \(number); this Mac has \(screens.count)" }
+  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  let windows: [(id: CGWindowID, pid: pid_t, screen: Int)] = info.compactMap { w in
+    guard (w[kCGWindowLayer as String] as? Int) == 0, let id = w[kCGWindowNumber as String] as? CGWindowID,
+          let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+          let box = w[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box),
+          frame.width >= 100, frame.height >= 100,
+          let screen = screens.firstIndex(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
+    return (id, pid, screen + 1)
+  }
+  let here = windows.filter { $0.screen == number }
+  guard let front = here.first, let back = here.last else { return "no windows on monitor \(number)" }
+  let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
+  let focused = windows.first { $0.pid == active }
+  let target = focused?.screen == number ? back : front
+  let app = AXUIElementCreateApplication(target.pid)
+  var list: CFTypeRef?
+  AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
+  let element = (list as? [AXUIElement] ?? []).first { element in
+    var id: CGWindowID = 0
+    return axWindowID(element, &id) == .success && id == target.id
+  }
+  guard let element else { return "could not reach window \(target.id) through Accessibility" }
+  AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+  AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+  AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+  return nil
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "monitor" {
+  if let error = monitor(Int(CommandLine.arguments[2]) ?? 0) {
+    FileHandle.standardError.write(Data((error + "\n").utf8))
+    exit(1)
+  }
+  exit(0)
+}
+
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "press" {
   if let error = press(CommandLine.arguments[2]) {
     FileHandle.standardError.write(Data((error + "\n").utf8))
@@ -181,7 +229,7 @@ func start() async throws {
   // Leans the model toward the chord words: it heard "shift" as "shipped" and glued "hyper space" together, while
   // ordinary sentences came out the same with and without this (probe on synthetic speech, December 10, 2026).
   let context = AnalysisContext()
-  context.contextualStrings[.general] = ["chord", "command", "shift", "control", "option", "hyper", "function", "left", "right", "up", "down", "enter", "escape", "tab", "space", "delete", "backtick", "accent", "home", "end", "page up", "page down", "go to", "clear"]
+  context.contextualStrings[.general] = ["chord", "command", "shift", "control", "option", "hyper", "function", "left", "right", "up", "down", "enter", "escape", "tab", "space", "delete", "backtick", "accent", "home", "end", "page up", "page down", "go to", "clear", "monitor"]
   try await speech.setContext(context)
   feed = continuation
   analyzer = speech

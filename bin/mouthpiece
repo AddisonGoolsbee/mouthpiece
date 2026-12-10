@@ -104,7 +104,7 @@ case ${1:-} in
     ;;
   fail) notify "$2" ;;
   note) say_log "$2" ;;
-  ends-in-chord) [[ $(printf %s "$(cat "$state/held" 2>/dev/null) $2" | "$here/phrase" | tr '\0' '\n' | tail -1) == [kc]* ]] ;;
+  ends-in-chord) [[ $(printf %s "$(cat "$state/held" 2>/dev/null) $2" | "$here/phrase" | tr '\0' '\n' | tail -1) == [kcm]* ]] ;;
   type)
     target=$(focused)
     [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
@@ -139,6 +139,9 @@ case ${1:-} in
       elif [[ $piece == c ]]; then
         say_log "clear $target"
         clear_prompt "$target" || notify "Could not clear the prompt in $target"
+      elif [[ $piece == m* ]]; then
+        say_log "monitor ${piece#m}"
+        quietly "$app" monitor "${piece#m}" || notify "Could not focus monitor ${piece#m}, see $log"
       elif [[ $piece == a* ]]; then
         found=$("$here/app" "${piece#a}")
         if [[ -n $found ]]; then
