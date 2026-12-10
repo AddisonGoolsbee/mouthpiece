@@ -39,7 +39,7 @@ my $sym = qr{[,./;'=\[\]`\\-]};
 # The model sometimes glues a modifier to its key ("Cord hyperspace"), so a modifier may run straight into a key name
 # of three letters or more.
 my $glued = qr/(?:$sep|(?<=[a-z]))/i;
-my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
+my $chord = qr/$trigger(?:$sep go[\s-]*to\b[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|$sep(?<monitor>laptop)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
 my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:${sep}go[\s-]*to\b|${sep}monitor\b)?[\s,]*\z/i;
 
 local $/;
@@ -68,7 +68,8 @@ while ($s =~ /$chord/g) {
   } elsif (defined $got{clear}) {
     push @out, "c";
   } elsif (defined $got{monitor}) {
-    push @out, "m" . ($got{monitor} =~ /\d/ ? $got{monitor} : $keys{lc $got{monitor}});
+    my $which = lc $got{monitor};
+    push @out, "m" . ($which =~ /^(?:\d|laptop)$/ ? $which : $keys{$which});
   } else {
     my @combo = map { $mods{lc $_} } $got{held} =~ /\b($mod)\b/gi;
     push @combo, defined $got{named} ? $keys{lc($got{named}) =~ s/[\s-]+/ /gr} : $got{symbol};

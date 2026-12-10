@@ -139,6 +139,9 @@ case ${1:-} in
       rm -f "$state/open"
       if [[ $piece == n ]]; then
         pane_key "$target" enter || notify "Could not press Enter in $target"
+        perl -e 'select(undef, undef, undef, 0.3)'
+        box=$(prompt_box "$target")
+        [[ -z $box || $box =~ ^❯[[:space:]]*$ || $box == *"Press up to edit queued"* ]] || say_log "Enter left the prompt unsent: ${box//$'\n'/ | }"
       elif [[ $piece == c ]]; then
         say_log "clear $target"
         clear_prompt "$target" || notify "Could not clear the prompt in $target"

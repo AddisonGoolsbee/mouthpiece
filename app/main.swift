@@ -69,16 +69,17 @@ func press(_ spec: String) -> String? {
 @_silgen_name("_AXUIElementGetWindow")
 func axWindowID(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
-func screens() -> [CGRect] {
+// Displays left to right.
+func screens() -> [(id: CGDirectDisplayID, bounds: CGRect)] {
   var count: UInt32 = 0
   CGGetActiveDisplayList(0, nil, &count)
   var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
   CGGetActiveDisplayList(count, &ids, &count)
-  return ids.map { CGDisplayBounds($0) }.sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
+  return ids.map { ($0, CGDisplayBounds($0)) }.sorted { ($0.bounds.minX, $0.bounds.minY) < ($1.bounds.minX, $1.bounds.minY) }
 }
 
-// Ordinary windows front to back, with the monitor (from the left, from 1) each one's center is on.
-func windows() -> [(id: CGWindowID, pid: pid_t, screen: Int)] {
+// Ordinary windows front to back, with the display each one's center is on.
+func windows() -> [(id: CGWindowID, pid: pid_t, display: CGDirectDisplayID)] {
   let displays = screens()
   let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
   return info.compactMap { w in
@@ -86,12 +87,21 @@ func windows() -> [(id: CGWindowID, pid: pid_t, screen: Int)] {
           let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
           let box = w[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: box),
           frame.width >= 100, frame.height >= 100,
-          let screen = displays.firstIndex(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
-    return (id, pid, screen + 1)
+          let display = displays.first(where: { $0.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
+    return (id, pid, display.id)
   }
 }
 
-func raise(_ window: (id: CGWindowID, pid: pid_t, screen: Int)) -> String? {
+@_silgen_name("GetProcessForPID")
+func processForPID(_ pid: pid_t, _ psn: UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+@_silgen_name("_SLPSSetFrontProcessWithOptions")
+func setFrontProcess(_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ window: CGWindowID, _ mode: UInt32) -> CGError
+@_silgen_name("SLPSPostEventRecordTo")
+func postEventRecord(_ psn: UnsafeMutablePointer<ProcessSerialNumber>, _ bytes: UnsafeMutablePointer<UInt8>) -> CGError
+
+// Brings one window to the front and gives it focus, leaving the app's other windows where they are, the way AltTab
+// does. Making the app frontmost through Accessibility brought every Chrome window forward on every monitor.
+func raise(_ window: (id: CGWindowID, pid: pid_t, display: CGDirectDisplayID)) -> String? {
   let app = AXUIElementCreateApplication(window.pid)
   var list: CFTypeRef?
   AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
@@ -100,10 +110,44 @@ func raise(_ window: (id: CGWindowID, pid: pid_t, screen: Int)) -> String? {
     return axWindowID(element, &id) == .success && id == window.id
   }
   guard let element else { return "could not reach window \(window.id) through Accessibility" }
+  var psn = ProcessSerialNumber()
+  guard processForPID(window.pid, &psn) == noErr else { return "no process for pid \(window.pid)" }
+  let userGenerated: UInt32 = 0x200
+  guard setFrontProcess(&psn, window.id, userGenerated) == .success else { return "could not bring window \(window.id) to the front" }
+  var record = [UInt8](repeating: 0, count: 0xf8)
+  record[0x04] = 0xf8
+  record[0x3a] = 0x10
+  withUnsafeBytes(of: window.id) { record.replaceSubrange(0x3c..<0x40, with: $0) }
+  record.replaceSubrange(0x20..<0x30, with: repeatElement(0xff, count: 0x10))
+  for kind: UInt8 in [1, 2] {
+    record[0x08] = kind
+    _ = postEventRecord(&psn, &record)
+  }
   AXUIElementPerformAction(element, kAXRaiseAction as CFString)
-  AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
-  AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
   return nil
+}
+
+// A colored border flashed around a display, so it's clear which monitor was picked.
+func flash(_ display: CGDirectDisplayID) {
+  guard let screen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display }) else { return }
+  NSApplication.shared.setActivationPolicy(.accessory)
+  let panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  panel.level = .screenSaver
+  panel.isOpaque = false
+  panel.backgroundColor = .clear
+  panel.ignoresMouseEvents = true
+  panel.collectionBehavior = [.canJoinAllSpaces, .stationary]
+  let border = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+  border.wantsLayer = true
+  border.layer?.borderWidth = 8
+  border.layer?.borderColor = NSColor.systemGreen.cgColor
+  panel.contentView = border
+  panel.orderFrontRegardless()
+  NSAnimationContext.runAnimationGroup({ context in
+    context.duration = 0.5
+    panel.animator().alphaValue = 0
+  })
+  RunLoop.main.run(until: Date().addingTimeInterval(0.55))
 }
 
 // macOS's "Move focus to next window" (Cmd+` unless changed) is carried out by each app, and Herdr has none, so
@@ -123,21 +167,31 @@ func cycleWindows() -> String? {
   return raise(back)
 }
 
-// `mouthpiece monitor 2` focuses the frontmost window on the second monitor from the left. When focus is already on that
-// monitor it raises the window at the back instead, so saying it again cycles through every window there.
-func monitor(_ number: Int) -> String? {
-  let count = screens().count
-  guard (1...count).contains(number) else { return "there is no monitor \(number); this Mac has \(count)" }
-  let all = windows()
-  let here = all.filter { $0.screen == number }
-  guard let front = here.first, let back = here.last else { return "no windows on monitor \(number)" }
+// `mouthpiece monitor 2` focuses the frontmost window on the second external monitor from the left, and `mouthpiece
+// monitor laptop` the built-in display. When focus is already on that display it raises the window at the back
+// instead, so saying it again cycles through every window there. The display's border flashes either way.
+func monitor(_ which: String) -> String? {
+  let all = screens()
+  let external = all.filter { CGDisplayIsBuiltin($0.id) == 0 }
+  let display: CGDirectDisplayID
+  if which == "laptop" {
+    guard let laptop = all.first(where: { CGDisplayIsBuiltin($0.id) != 0 }) else { return "this Mac has no built-in display on" }
+    display = laptop.id
+  } else {
+    guard let number = Int(which), number >= 1, number <= external.count else { return "there is no monitor \(which); this Mac has \(external.count) besides the laptop" }
+    display = external[number - 1].id
+  }
+  let windows = windows()
+  let here = windows.filter { $0.display == display }
   let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
-  let focused = all.first { $0.pid == active }
-  return raise(focused?.screen == number ? back : front)
+  let focused = windows.first { $0.pid == active }
+  let error = (focused?.display == display ? here.last : here.first).map(raise) ?? "no windows on that display"
+  flash(display)
+  return error
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "monitor" {
-  if let error = monitor(Int(CommandLine.arguments[2]) ?? 0) {
+  if let error = monitor(CommandLine.arguments[2]) {
     FileHandle.standardError.write(Data((error + "\n").utf8))
     exit(1)
   }
