@@ -127,20 +127,19 @@ func raise(_ window: (id: CGWindowID, pid: pid_t, display: CGDirectDisplayID)) -
   return nil
 }
 
-// A colored border flashed around a display, so it's clear which monitor was picked.
-func flash(_ display: CGDirectDisplayID) {
-  guard let screen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display }) else { return }
+// A colored border flashed around a display or a window, so it's clear what was picked.
+func flash(_ frame: NSRect, _ color: NSColor) {
   NSApplication.shared.setActivationPolicy(.accessory)
-  let panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   panel.level = .screenSaver
   panel.isOpaque = false
   panel.backgroundColor = .clear
   panel.ignoresMouseEvents = true
   panel.collectionBehavior = [.canJoinAllSpaces, .stationary]
-  let border = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+  let border = NSView(frame: NSRect(origin: .zero, size: frame.size))
   border.wantsLayer = true
   border.layer?.borderWidth = 8
-  border.layer?.borderColor = NSColor.systemGreen.cgColor
+  border.layer?.borderColor = color.cgColor
   panel.contentView = border
   panel.orderFrontRegardless()
   NSAnimationContext.runAnimationGroup({ context in
@@ -148,6 +147,33 @@ func flash(_ display: CGDirectDisplayID) {
     panel.animator().alphaValue = 0
   })
   RunLoop.main.run(until: Date().addingTimeInterval(0.55))
+}
+
+func flash(_ display: CGDirectDisplayID) {
+  guard let screen = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display }) else { return }
+  flash(screen.frame, .systemGreen)
+}
+
+// `mouthpiece flash-window focus|herdr` flashes the window dictation now types into after a mode switch: the focused
+// app's front window in blue, or Herdr's front window in green.
+func flashWindow(_ mode: String) -> String? {
+  let app = mode == "focus" ? NSWorkspace.shared.frontmostApplication : NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").first
+  guard let pid = app?.processIdentifier else { return "no \(mode == "focus" ? "focused app" : "Herdr") running" }
+  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  guard let box = info.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid })?[kCGWindowBounds as String] as? NSDictionary,
+        let frame = CGRect(dictionaryRepresentation: box) else { return "no window to flash" }
+  // Window bounds count down from the top of the main display; AppKit counts up from its bottom.
+  let top = NSScreen.screens[0].frame.height
+  flash(NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height), mode == "focus" ? .systemBlue : .systemGreen)
+  return nil
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "flash-window" {
+  if let error = flashWindow(CommandLine.arguments[2]) {
+    FileHandle.standardError.write(Data((error + "\n").utf8))
+    exit(1)
+  }
+  exit(0)
 }
 
 // macOS's "Move focus to next window" (Cmd+` unless changed) is carried out by each app, and Herdr has none, so

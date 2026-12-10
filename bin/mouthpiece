@@ -205,6 +205,7 @@ case ${1:-} in
           focus | herdr)
             if [[ -f $state/mode ]]; then rm "$state/mode"; else echo focus >"$state/mode"; fi
             target=$(where)
+            quietly "$app" flash-window "$([[ $target == focus ]] && echo focus || echo herdr)" || say_log "no window to flash"
             [[ -n $target ]] || { notify "No focused Herdr pane to type into"; exit 1; }
             ;;
           nod) quietly "$HOME/.local/bin/nod" toggle || notify "Could not toggle nod, see $log" ;;

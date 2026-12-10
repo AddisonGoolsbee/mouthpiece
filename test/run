@@ -213,9 +213,9 @@ type_case "clear stops at a grey suggestion" "|0" 'court clear' 'printf abc >"$H
 focus_mode='mkdir -p "$H/.local/state/mouthpiece"; echo focus >"$H/.local/state/mouthpiece/mode"'
 type_case "focus mode types into the focused app" "text:hello|press:enter" 'hello new line' "$focus_mode"
 type_case "focus mode clear" "press:cmd-a|press:delete" 'chord clear' "$focus_mode"
-type_case "toggle into focus mode" "text:hello|press:enter|mode" 'chord toggle focus, hello new line' '' \
+type_case "toggle into focus mode" "flash-window:focus|text:hello|press:enter|mode" 'chord toggle focus, hello new line' '' \
   'printf "%s|" "$(paste -sd"|" "$H/actions")"; [[ -f $H/.local/state/mouthpiece/mode ]] && echo mode'
-type_case "toggle back to Herdr" "type:hello" 'chord toggle herdr, hello' "$focus_mode"
+type_case "toggle back to Herdr" "flash-window:herdr|type:hello" 'chord toggle herdr, hello' "$focus_mode"
 type_case "toggle nod" "nod:toggle" 'chord toggle nod'
 type_case "toggle keepalive off" "keepalive:off" 'chord toggle keep alive' 'mkdir -p "$H/.local/state"; touch "$H/.local/state/keepalive"'
 type_case "toggle keepalive on" "keepalive:on" 'chord toggle keepalive'
