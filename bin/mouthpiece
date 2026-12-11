@@ -154,7 +154,7 @@ case ${1:-} in
     # A bare "split" waits for the final text, since it may still become "split down".
     pieces=$(with_held "$2" | "$here/phrase" | tr '\0' '\n')
     last=$(tail -1 <<<"$pieces")
-    [[ $last == [kcmgap]* && $last != psplit ]] && grep -c '^[kcmgap]' <<<"$pieces"
+    [[ $last == [kcmgapf]* && $last != psplit ]] && grep -c '^[kcmgapf]' <<<"$pieces"
     ;;
   type)
     target=$(where)
@@ -200,6 +200,16 @@ case ${1:-} in
           put_key focus cmd-a && put_key focus delete || notify "Could not clear the focused text"
         else
           clear_prompt "$target" || notify "Could not clear the prompt in $target"
+        fi
+      elif [[ $piece == f* ]]; then
+        if pane=$("$HOME/agent-config/bin/herdr-pane-numbers" "${piece#f}"); then
+          say_log "pane ${piece#f}: $pane"
+          args=$(jq -cn --arg t "$pane" '{terminal: $t}')
+          quietly "$ui" do pane.focus "$args" && quietly "$ui" do pane.flash "$args" && quietly open -b dev.herdr.app ||
+            notify "Could not focus pane ${piece#f}, see $log"
+          follow
+        else
+          notify "No pane numbered ${piece#f}"
         fi
       elif [[ $piece == p* ]]; then
         case ${piece#p} in

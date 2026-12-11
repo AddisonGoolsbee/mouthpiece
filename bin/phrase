@@ -2,8 +2,8 @@
 # Splits a dictated phrase into pieces for `mouthpiece type`, each ended by a NUL: "t" and text to type, "n" for Enter
 # in the pane, "k" and a key combination such as cmd-shift-left for whichever app is focused, "a" and the spoken name
 # of an app to switch to, "c" to clear the pane's unsent prompt, "m" and a monitor number to focus, "g" and the spoken
-# name of something to toggle ("chord toggle nod"), "p" and a Herdr pane command (split, split:down, zoom, minimize), or
-# "h" and an unfinished chord at the end of the
+# name of something to toggle ("chord toggle nod"), "p" and a Herdr pane command (split, split:down, zoom, minimize),
+# "f" and the number of a pane to focus ("chord pane 3", numbered by herdr-pane-numbers), or "h" and an unfinished chord at the end of the
 # phrase, which the model sometimes finalizes apart from its key, to put in front of the next phrase. A combination is
 # "chord" (or "cord" or "court", as the model often hears it) followed by any modifiers and exactly one key; "chord go
 # to" is followed by an app name up to the next punctuation. Anything else after "chord" stays text, so a misheard chord
@@ -30,6 +30,10 @@ my %keys = (
 );
 $keys{$_} = $_ for 'a' .. 'z', 0 .. 9;
 $keys{"f$_"} = "f$_" for 1 .. 12;
+my @tens = qw(zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen
+  seventeen eighteen nineteen twenty);
+my %number = map { $tens[$_] => $_ } 0 .. $#tens;
+my $number = join '|', '\d+', sort { length $b <=> length $a } @tens;
 
 my $mod = join '|', sort { length $b <=> length $a } keys %mods;
 my $key = join '|', map { s/ /[\\s-]+/gr } sort { length $b <=> length $a } keys %keys;
@@ -43,7 +47,7 @@ my $sym = qr{[,./;'=\[\]`\\-]};
 my $glued = qr/(?:$sep|(?<=[a-z]))/i;
 # Said quickly, "chord go to" often comes out "chord to go to".
 my $goto = qr/${sep}(?:too?$sep)?go[\s-]*to\b/i;
-my $chord = qr/$trigger(?:$goto[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|$sep(?<split>split)(?:$sep(?<splitdir>right|down))?\b|$sep(?:panes?|pains?)$sep(?<paneop>full[\s-]*screen|zoom|minimi[sz]e)\b|${sep}toggle\b[\s,:]*(?<toggle>[^.,!?;\n]*[^\s.,!?;\n])|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|$sep(?<monitor>laptop)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
+my $chord = qr/$trigger(?:$goto[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|$sep(?<split>split)(?:$sep(?<splitdir>right|down))?\b|$sep(?:panes?|pains?)$sep(?:number$sep)?(?<panenum>$number)\b|$sep(?:panes?|pains?)$sep(?<paneop>full[\s-]*screen|zoom|minimi[sz]e)\b|${sep}toggle\b[\s,:]*(?<toggle>[^.,!?;\n]*[^\s.,!?;\n])|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|$sep(?<monitor>laptop)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
 my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:$goto|${sep}monitor\b|${sep}toggle\b|$sep(?:panes?|pains?)\b)?[\s,]*\z/i;
 
 local $/;
@@ -73,6 +77,8 @@ while ($s =~ /$chord/g) {
     push @out, "g$got{toggle}";
   } elsif (defined $got{split}) {
     push @out, "psplit" . (defined $got{splitdir} ? ":" . lc $got{splitdir} : "");
+  } elsif (defined $got{panenum}) {
+    push @out, "f" . ($got{panenum} =~ /^\d+$/ ? $got{panenum} : $number{lc $got{panenum}});
   } elsif (defined $got{paneop}) {
     push @out, "p" . ($got{paneop} =~ /^min/i ? "minimize" : "zoom");
   } elsif (defined $got{clear}) {
@@ -97,7 +103,7 @@ if ($rest =~ /$unfinished/) {
 # Fewer chords than were pressed means the model reworded the line after a press, and every chord left in it has been
 # pressed already.
 if (my $skip = length $pressed) {
-  my @chords = grep { $out[$_] =~ /^[kcmgap]/ } 0 .. $#out;
+  my @chords = grep { $out[$_] =~ /^[kcmgapf]/ } 0 .. $#out;
   if (@chords) {
     splice @out, 0, $chords[min($skip, scalar @chords) - 1] + 1;
   } elsif (@out && $out[-1] =~ /^h/) {

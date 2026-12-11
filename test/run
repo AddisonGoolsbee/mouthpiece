@@ -46,7 +46,7 @@ case $1 in
           ctrl-u) perl -0pi -e 's/[^\n]*\z//' "$HOME/prompt" ;;
           backspace) perl -0pi -e 's/(?:\n|.)\z//s' "$HOME/prompt" ;;
         esac ;;
-      pane.split | pane.zoom | pane.minimize) echo "$2:$3" >>"$HOME/actions" ;;
+      pane.split | pane.zoom | pane.minimize | pane.focus | pane.flash) echo "$2:$3" >>"$HOME/actions" ;;
       *) echo "unknown herdr command:$2" >>"$HOME/actions"; exit 1 ;;
     esac
     echo '{"ok": true}' ;;
@@ -65,9 +65,11 @@ printf '#!/bin/bash\necho "$1:$2" >>"$HOME/actions"\n[[ -f $HOME/move-focus ]] &
 printf '#!/bin/bash\necho "open:$*" >>"$HOME/actions"\n' >"$T/bin/open"
 printf '#!/bin/bash\necho "nod:$1" >>"$HOME/actions"\n' >"$T/stub/nod"
 printf '#!/bin/bash\necho "keepalive:$1" >>"$HOME/actions"\n' >"$T/stub/keepalive"
+printf '#!/bin/bash\n[[ $1 == 3 ]] && echo t2 || exit 1\n' >"$T/stub/herdr-pane-numbers"
 printf '#!/bin/bash\necho "notify:${@: -1}" >>"$HOME/actions"\n' >"$T/bin/osascript"
 chmod +x "$T/stub/"* "$T/bin/"*
 ln -s "$T/stub/herdr-ui" "$H/agent-config/bin/herdr-ui"
+ln -s "$T/stub/herdr-pane-numbers" "$H/agent-config/bin/herdr-pane-numbers"
 ln -s "$T/stub/hc" "$H/.local/bin/hc"
 ln -s "$T/stub/nod" "$H/.local/bin/nod"
 ln -s "$T/stub/keepalive" "$H/.local/bin/keepalive"
@@ -143,6 +145,9 @@ chord pain full screen	pzoom
 Court pane fullscreen.	pzoom
 chord pane minimize	pminimize
 chord pane	hchord pane
+chord pane 3	f3
+Cord pain three.	f3
+chord pane number twelve, then more	f12|t then more
 ^Cord command	h^Cord command
 EOF
 
@@ -229,6 +234,8 @@ type_case "split right" 'pane.split:{"direction":"right"}' 'chord split'
 type_case "split down" 'pane.split:{"direction":"down"}' 'chord split down'
 type_case "pane full screen" 'pane.zoom:{}' 'chord pain full screen'
 type_case "pane minimize" 'pane.minimize:{"toggle":true}' 'chord pane minimize'
+type_case "focus a pane by number" 'pane.focus:{"terminal":"t2"}|pane.flash:{"terminal":"t2"}|open:-b dev.herdr.app' 'chord pane three'
+type_case "no pane with that number" "notify:No pane numbered 9" 'chord pane nine'
 type_case "toggle keepalive off" "keepalive:off" 'chord toggle keep alive' 'mkdir -p "$H/.local/state"; touch "$H/.local/state/keepalive"'
 type_case "toggle keepalive on" "keepalive:on" 'chord toggle keepalive'
 type_case "toggle something unknown" "notify:Nothing to toggle called banana" 'chord toggle banana'
@@ -242,7 +249,7 @@ for i in "${!names[@]}"; do check "${names[$i]}" "${wants[$i]}" "$(cat "$T/out$i
 for spec in "1|chord command shift left" "1|Fix it. Cord control c" "1|court clear" "1|chord monitor one" \
   "2|chord command backtick chord clear" "1|^ chord command backtick chord clear" "none|cord command" \
   "1|cord go to chrome" "1|chord toggle nod" "1|Chord to go to messages" "none|chord split" "1|chord split down" \
-  "1|chord pane minimize" "none|^ chord command grave" "none|^^ chord command grave"; do
+  "1|chord pane minimize" "1|chord pane 3" "none|^ chord command grave" "none|^^ chord command grave"; do
   text=$(printf '%b' "${spec#*|}" | sed $'s/\\^/\001/g')
   got=$(fake "$repo/bin/mouthpiece" ends-in-chord "$text") || got=none
   check "ends-in-chord '${spec#*|}'" "${spec%%|*}" "$got"
