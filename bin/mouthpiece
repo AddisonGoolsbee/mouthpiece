@@ -139,6 +139,7 @@ case ${1:-} in
     if [[ -f $state/listening ]]; then
       rm "$state/listening"
       kill -USR2 "$pid"
+      say_log "stopped listening"
       exit 0
     fi
     rm -f "$state/open"
