@@ -32,7 +32,7 @@ case $1 in
   status) echo "{\"focused_pane\":\"p-$focus\"}" ;;
   ls) echo '{"spaces":[{"tabs":[{"terminals":[{"pane":"p-t1","terminal":"t1"},{"pane":"p-t2","terminal":"t2"}]}]}]}' ;;
   do)
-    [[ $(jq -r .terminal <<<"$3") == "$focus" ]] || echo "wrong terminal:$3" >>"$HOME/actions"
+    [[ $2 != terminal.* || $(jq -r .terminal <<<"$3") == "$focus" ]] || echo "wrong terminal:$3" >>"$HOME/actions"
     case $2 in
       terminal.type)
         text=$(jq -r .text <<<"$3")
@@ -46,6 +46,7 @@ case $1 in
           ctrl-u) perl -0pi -e 's/[^\n]*\z//' "$HOME/prompt" ;;
           backspace) perl -0pi -e 's/(?:\n|.)\z//s' "$HOME/prompt" ;;
         esac ;;
+      pane.split | pane.zoom | pane.minimize) echo "$2:$3" >>"$HOME/actions" ;;
       *) echo "unknown herdr command:$2" >>"$HOME/actions"; exit 1 ;;
     esac
     echo '{"ok": true}' ;;
@@ -135,6 +136,13 @@ chord toggle nod	gnod
 Cord toggle focus.	gfocus
 chord toggle keepalive, then more	gkeepalive|t then more
 chord toggle	hchord toggle
+chord split	psplit
+Cord split down.	psplit:down
+chord split right, then more	psplit:right|t then more
+chord pain full screen	pzoom
+Court pane fullscreen.	pzoom
+chord pane minimize	pminimize
+chord pane	hchord pane
 ^Cord command	h^Cord command
 EOF
 
@@ -217,6 +225,10 @@ type_case "toggle into focus mode" "flash-window:focus|text:hello|press:enter|mo
   'printf "%s|" "$(paste -sd"|" "$H/actions")"; [[ -f $H/.local/state/mouthpiece/mode ]] && echo mode'
 type_case "toggle back to Herdr" "flash-window:herdr|type:hello" 'chord toggle herdr, hello' "$focus_mode"
 type_case "toggle nod" "nod:toggle" 'chord toggle nod'
+type_case "split right" 'pane.split:{"direction":"right"}' 'chord split'
+type_case "split down" 'pane.split:{"direction":"down"}' 'chord split down'
+type_case "pane full screen" 'pane.zoom:{}' 'chord pain full screen'
+type_case "pane minimize" 'pane.minimize:{"toggle":true}' 'chord pane minimize'
 type_case "toggle keepalive off" "keepalive:off" 'chord toggle keep alive' 'mkdir -p "$H/.local/state"; touch "$H/.local/state/keepalive"'
 type_case "toggle keepalive on" "keepalive:on" 'chord toggle keepalive'
 type_case "toggle something unknown" "notify:Nothing to toggle called banana" 'chord toggle banana'
@@ -229,7 +241,8 @@ for i in "${!names[@]}"; do check "${names[$i]}" "${wants[$i]}" "$(cat "$T/out$i
 # It prints how many chords the text presses when it ends in one, and the app counts them all as pressed.
 for spec in "1|chord command shift left" "1|Fix it. Cord control c" "1|court clear" "1|chord monitor one" \
   "2|chord command backtick chord clear" "1|^ chord command backtick chord clear" "none|cord command" \
-  "1|cord go to chrome" "1|chord toggle nod" "1|Chord to go to messages" "none|^ chord command grave" "none|^^ chord command grave"; do
+  "1|cord go to chrome" "1|chord toggle nod" "1|Chord to go to messages" "none|chord split" "1|chord split down" \
+  "1|chord pane minimize" "none|^ chord command grave" "none|^^ chord command grave"; do
   text=$(printf '%b' "${spec#*|}" | sed $'s/\\^/\001/g')
   got=$(fake "$repo/bin/mouthpiece" ends-in-chord "$text") || got=none
   check "ends-in-chord '${spec#*|}'" "${spec%%|*}" "$got"

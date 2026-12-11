@@ -20,6 +20,8 @@ Karabiner only sees the physical keyboard, so a posted chord never reaches its r
 
 "chord clear" empties the unsent Claude Code prompt in the pane you dictate into.
 
+"chord split" splits the focused Herdr pane to the right and "chord split down" downward, "chord pane full screen" zooms it (again to unzoom), and "chord pane minimize" minimizes or restores it, the same Herdr commands as Cmd+D, Cmd+Shift+D, Cmd+Shift+Enter and Cmd+Shift+M.
+
 "chord monitor two" focuses the frontmost window on the second external monitor from the left, and "chord laptop" the built-in display; a green border flashes around the display picked. Said again while focus is on that monitor, it raises the window at the back, so it cycles through every window there.
 
 "chord go to chrome" switches to the installed app whose name sounds closest, and flashes a green border around its window, so "chord go to her" finds Herdr and "chord go to vs code" finds Visual Studio Code. The name runs to the next punctuation. Single words of a longer name count a little less than the whole name, and nothing opens (you get a notification) when no app is close. Apps a LaunchAgent runs, like Mouthpiece itself, are left out.

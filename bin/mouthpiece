@@ -151,8 +151,10 @@ case ${1:-} in
   note) say_log "$2" ;;
   ends-in-chord)
     # Prints how many chords the text would press when it ends in one, which the app counts as pressed.
+    # A bare "split" waits for the final text, since it may still become "split down".
     pieces=$(with_held "$2" | "$here/phrase" | tr '\0' '\n')
-    [[ $(tail -1 <<<"$pieces") == [kcmga]* ]] && grep -c '^[kcmga]' <<<"$pieces"
+    last=$(tail -1 <<<"$pieces")
+    [[ $last == [kcmgap]* && $last != psplit ]] && grep -c '^[kcmgap]' <<<"$pieces"
     ;;
   type)
     target=$(where)
@@ -199,6 +201,16 @@ case ${1:-} in
         else
           clear_prompt "$target" || notify "Could not clear the prompt in $target"
         fi
+      elif [[ $piece == p* ]]; then
+        case ${piece#p} in
+          split | split:right) command=pane.split args='{"direction":"right"}' ;;
+          split:down) command=pane.split args='{"direction":"down"}' ;;
+          zoom) command=pane.zoom args='{}' ;;
+          minimize) command=pane.minimize args='{"toggle":true}' ;;
+        esac
+        say_log "pane ${piece#p}"
+        quietly "$ui" do "$command" "$args" || notify "Could not run ${piece#p} on the pane, see $log"
+        follow
       elif [[ $piece == g* ]]; then
         thing=$("$here/app" --among focus,herdr,nod,keepalive "${piece#g}")
         say_log "toggle ${piece#g}: ${thing:-nothing}"
