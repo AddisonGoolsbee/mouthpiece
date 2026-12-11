@@ -533,8 +533,8 @@ func then(_ failure: String, _ step: @escaping @MainActor () async throws -> Voi
   }
 }
 
-// The menu bar icon is a mouth with a small badge for where dictation goes, a terminal for the focused Herdr pane or a
-// keyboard for the focused app, greyed out while not listening. Its menu starts and stops listening and picks the mode. It follows the state folder,
+// The menu bar icon is a speech bubble, outlined while dictation goes to the focused Herdr pane and filled while it goes
+// to the focused app, greyed out while not listening. Its menu starts and stops listening and picks the mode. It follows the state folder,
 // so `chord toggle focus` and Hyper+M show up right away.
 final class MenuBar: NSObject {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -570,16 +570,8 @@ final class MenuBar: NSObject {
   }
 
   func icon(_ focused: Bool) -> NSImage {
-    let mouth = NSImage(systemSymbolName: "mouth.fill", accessibilityDescription: "Mouthpiece")!
+    let image = NSImage(systemSymbolName: focused ? "quote.bubble.fill" : "quote.bubble", accessibilityDescription: "Mouthpiece")!
       .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))!
-    let badge = NSImage(systemSymbolName: focused ? "keyboard.fill" : "terminal.fill", accessibilityDescription: nil)!
-      .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))!
-    let size = NSSize(width: mouth.size.width + badge.size.width + 1, height: max(mouth.size.height, 18))
-    let image = NSImage(size: size, flipped: false) { _ in
-      mouth.draw(at: NSPoint(x: 0, y: (size.height - mouth.size.height) / 2), from: .zero, operation: .sourceOver, fraction: 1)
-      badge.draw(at: NSPoint(x: mouth.size.width + 1, y: 0), from: .zero, operation: .sourceOver, fraction: 1)
-      return true
-    }
     image.isTemplate = true
     return image
   }

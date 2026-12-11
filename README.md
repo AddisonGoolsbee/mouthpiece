@@ -6,7 +6,7 @@ Transcription is Apple's on-device `DictationTranscriber` (the model behind syst
 
 ### Modes and the menu bar
 
-In Herdr mode (the default) phrases go to the pane Herdr has focused. In focus mode they're typed into whichever app is focused, like a keyboard, so dictation works in Messages or Chrome. "chord toggle focus" (or "chord toggle herdr") switches; the menu bar icon is a mouth with a small terminal badge in Herdr mode or a keyboard badge in focus mode, greyed out while not listening, and its menu starts and stops listening and picks the mode.
+In Herdr mode (the default) phrases go to the pane Herdr has focused. In focus mode they're typed into whichever app is focused, like a keyboard, so dictation works in Messages or Chrome. "chord toggle focus" (or "chord toggle herdr") switches; the menu bar icon is a speech bubble, outlined in Herdr mode and filled in focus mode, greyed out while not listening, and its menu starts and stops listening and picks the mode.
 
 "chord toggle nod" pauses or resumes nod, and "chord toggle keepalive" turns keepalive (keeping the Mac awake) on or off. Toggle names match loosely ("not" finds nod).
 
