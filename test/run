@@ -27,12 +27,22 @@ mkdir -p "$H/agent-config/bin" "$H/.local/bin" "$H/Applications/Mouthpiece.app/C
 # runs, one at a time, and copying them into every case made the parallel cases wait on each other for seconds.
 cat >"$T/stub/herdr-ui" <<'EOF'
 #!/bin/bash
+# Windows are files in $HOME/windows named by id, holding the tab each shows; t1 is in tab tb1 and t2 in tb2.
+window=
+[[ $1 == --window ]] && { window=$2; shift 2; }
 focus=$(cat "$HOME/focus" 2>/dev/null || echo t1)
 case $1 in
-  status) echo "{\"focused_pane\":\"p-$focus\"}" ;;
-  ls) echo '{"spaces":[{"tabs":[{"terminals":[{"pane":"p-t1","terminal":"t1"},{"pane":"p-t2","terminal":"t2"}]}]}]}' ;;
+  status)
+    if [[ -n $window ]]; then
+      echo "{\"tab\":\"$(cat "$HOME/windows/$window")\"}"
+    else
+      echo "{\"focused_pane\":\"p-$focus\",\"windows\":$(ls "$HOME/windows" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))')}"
+    fi ;;
+  ls) echo '{"spaces":[{"machine":null,"tabs":[{"id":"tb1","terminals":[{"pane":"p-t1","terminal":"t1"}]},{"id":"tb2","terminals":[{"pane":"p-t2","terminal":"t2"}]}]}]}' ;;
   do)
+    [[ -n $window ]] && set -- "$1" "w$window/$2" "$3"
     [[ $2 != terminal.* || $(jq -r .terminal <<<"$3") == "$focus" ]] || echo "wrong terminal:$3" >>"$HOME/actions"
+    [[ $2 == w*/* ]] && { echo "$2:$3" >>"$HOME/actions"; echo '{"ok": true}'; exit 0; }
     case $2 in
       terminal.type)
         text=$(jq -r .text <<<"$3")
@@ -250,6 +260,12 @@ type_case "split down" 'pane.split:{"direction":"down"}' 'chord split down'
 type_case "pane full screen" 'pane.zoom:{}' 'chord pain full screen'
 type_case "pane minimize" 'pane.minimize:{"toggle":true}' 'chord pane minimize'
 type_case "focus a pane by number" 'pane.focus:{"terminal":"t2"}|pane.flash:{"terminal":"t2"}|open:-b dev.herdr.app' 'chord pane three'
+type_case "a pane another window shows comes forward there" \
+  'w3/window.focus:{}|w3/pane.focus:{"terminal":"t2"}|w3/pane.flash:{"terminal":"t2"}' 'chord pane three' \
+  'mkdir -p "$H/windows"; echo tb1 >"$H/windows/2"; echo tb2 >"$H/windows/3"'
+type_case "a pane no window shows goes to the front window" \
+  'pane.focus:{"terminal":"t2"}|pane.flash:{"terminal":"t2"}|open:-b dev.herdr.app' 'chord pane three' \
+  'mkdir -p "$H/windows"; echo tb1 >"$H/windows/2"'
 type_case "no pane with that number" "notify:No pane numbered 9" 'chord pane nine'
 type_case "toggle keepalive off" "keepalive:off" 'chord toggle keep alive' 'mkdir -p "$H/.local/state"; touch "$H/.local/state/keepalive"'
 type_case "toggle keepalive on" "keepalive:on" 'chord toggle keepalive'

@@ -24,7 +24,7 @@ Karabiner only sees the physical keyboard, so a posted chord never reaches its r
 
 "chord split" splits the focused Herdr pane to the right and "chord split down" downward, "chord pane full screen" zooms it (again to unzoom), and "chord pane minimize" minimizes or restores it, the same Herdr commands as Cmd+D, Cmd+Shift+D, Cmd+Shift+Enter and Cmd+Shift+M.
 
-Every Herdr pane has a number, shown before its name in the header (`herdr-pane-numbers` in Addison's agent config keeps them: a pane keeps its number while it lives, and a new pane takes the lowest free one). "chord pane three" focuses pane 3, flashes a green border around just that pane, and brings Herdr forward.
+Every Herdr pane has a number, shown before its name in the header (`herdr-pane-numbers` in Addison's agent config keeps them: a pane keeps its number while it lives, and a new pane takes the lowest free one). "chord pane three" focuses pane 3 and flashes a green border around just that pane. If a Herdr window already shows it, that window comes forward; only when none does, the front window switches to its space.
 
 "chord monitor two" focuses the frontmost window on the second external monitor from the left, and "chord laptop" the built-in display; a green border flashes around the display picked. Said again while focus is on that monitor, it raises the window at the back, so it cycles through every window there.
 

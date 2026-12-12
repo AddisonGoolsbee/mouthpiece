@@ -74,6 +74,16 @@ put_key() {
   if [[ $1 == focus ]]; then quietly "$app" press "$2"; else pane_key "$1" "$2"; fi
 }
 
+# The Herdr window whose shown tab holds this terminal, if any.
+window_showing() {
+  local tab window
+  tab=$("$ui" ls | jq -r --arg t "$1" '.spaces[] | (.machine // "") as $m | .tabs[]
+    | select(any(.terminals[]; (if $m == "" or (.terminal | contains("/")) then .terminal else "\($m)/\(.terminal)" end) == $t)) | .id' | head -1)
+  for window in $("$ui" status | jq -r '.windows[]?'); do
+    [[ $("$ui" --window "$window" status | jq -r .tab) == "$tab" ]] && { echo "$window"; return; }
+  done
+}
+
 where() {
   if [[ -f $state/mode ]]; then echo focus; else focused; fi
 }
@@ -203,10 +213,16 @@ case ${1:-} in
         fi
       elif [[ $piece == f* ]]; then
         if pane=$("$HOME/agent-config/bin/herdr-pane-numbers" "${piece#f}"); then
-          say_log "pane ${piece#f}: $pane"
           args=$(jq -cn --arg t "$pane" '{terminal: $t}')
-          quietly "$ui" do pane.focus "$args" && quietly "$ui" do pane.flash "$args" && quietly open -b dev.herdr.app ||
-            notify "Could not focus pane ${piece#f}, see $log"
+          # A window already showing the pane comes forward; only when none does, the front window goes to its space.
+          window=$(window_showing "$pane")
+          say_log "pane ${piece#f}: $pane, ${window:+shown in window $window}${window:-shown in no window}"
+          if [[ -n $window ]]; then
+            quietly "$ui" --window "$window" do window.focus '{}' && quietly "$ui" --window "$window" do pane.focus "$args" &&
+              quietly "$ui" --window "$window" do pane.flash "$args"
+          else
+            quietly "$ui" do pane.focus "$args" && quietly "$ui" do pane.flash "$args" && quietly open -b dev.herdr.app
+          fi || notify "Could not focus pane ${piece#f}, see $log"
           follow
         else
           notify "No pane numbered ${piece#f}"
