@@ -146,10 +146,25 @@ Court pane fullscreen.	pzoom
 chord pane minimize	pminimize
 chord pane	hchord pane
 chord pane 3	f3
+Cord pain too	f2
+chord pane won	f1
+chord monitor to	m2
+chord command shipped right	kcmd-shift-right
+chord command see	kcmd-c
+chord command you	kcmd-u
+chord pain too, then go to two places	f2|t then go to two places
+the chord was too loud	tthe chord was too loud
 Cord pain three.	f3
 chord pane number twelve, then more	f12|t then more
 ^Cord command	h^Cord command
 EOF
+
+# ---- bin/homophones.tsv must match bin/phrase's vocabulary (checked where the dictionary is already downloaded)
+if [[ -f $real_home/.cache/mouthpiece/cmudict.dict ]]; then
+  check "homophone table is current" "" "$(HOME=$real_home "$repo/tools/homophones" --check 2>&1)"
+else
+  echo "skipped homophone table check: no ~/.cache/mouthpiece/cmudict.dict"
+fi
 
 # ---- bin/app: spoken name => app, against fixture folders
 while IFS=$'\t' read -r said want; do

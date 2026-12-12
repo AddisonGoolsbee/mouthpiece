@@ -14,6 +14,8 @@ In Herdr mode (the default) phrases go to the pane Herdr has focused. In focus m
 
 "chord command shift left" presses Cmd+Shift+Left. "chord" (or "cord" or "court", as the model often hears it) takes any of command, shift, control, option, function and hyper (all four of command, control, option and shift), then exactly one key: a letter, a digit, F1 to F12, enter, escape, tab, space, delete, forward delete, home, end, page up, page down, an arrow, or a punctuation key by name (comma, period, slash, backslash, semicolon, quote, minus, equals, left bracket, right bracket, and backtick, which also answers to accent and tick). A chord at the end of what you're saying is pressed as soon as you pause, from the model's in-progress words, without waiting for it to finalize. Words after the key are typed as usual, into the pane Herdr has focused after the chord. If the words after "chord" aren't a combination, they're all typed as text, so a misheard chord never presses anything.
 
+The model writes what it heard, which is often another word pronounced the same, so after "chord" every word is also tried as the command words that sound like it: "chord pain too" is pane 2, "chord command shipped right" is Cmd+Shift+Right, "chord command see" is Cmd+C. `bin/homophones.tsv` maps each English word pronounced like a command word (the same sounds, or one sound off for command words of four sounds or more) to it; `tools/homophones` builds it from the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict) (BSD license, Carnegie Mellon University) and must be rerun after the vocabulary changes, which the tests check. Only the words a command uses are swapped, so the rest of the phrase is typed as dictated.
+
 Chords are posted to the focused app like real key presses, so they need Accessibility for Mouthpiece.app in System Settings, Privacy & Security.
 
 Karabiner only sees the physical keyboard, so a posted chord never reaches its rules. A chord that a Karabiner rule binds to a shell command, like "chord hyper g" for Hyper+G, runs that command instead of pressing the keys. Saying "chord hyper m" stops listening.
@@ -34,6 +36,7 @@ Every Herdr pane has a number, shown before its name in the header (`herdr-pane-
 - `bin/mouthpiece`: `mouthpiece toggle` starts or stops listening (SIGUSR1/SIGUSR2 to the app). `mouthpiece type` types a phrase into the focused pane through `herdr-app`, presses Enter for each line break and presses each chord.
 - `bin/phrase`: splits a phrase into text, Enter, chord and go to pieces.
 - `bin/app`: finds the installed app whose name sounds closest to spoken words.
+- `bin/homophones.tsv` and `tools/homophones`: words pronounced like command words, from the CMU Pronouncing Dictionary.
 - `launchd/com.adgoolsb.mouthpiece.plist`: the LaunchAgent, with `{HOME}` filled in by setup.
 - `setup.sh`: idempotent install. Links `~/.local/bin/mouthpiece`, installs the LaunchAgent, and rebuilds the app when its source changes.
 

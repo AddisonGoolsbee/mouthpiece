@@ -12,6 +12,7 @@
 use strict;
 use warnings;
 use List::Util qw(min);
+use FindBin;
 
 my %mods = (command => 'cmd', cmd => 'cmd', shift => 'shift', control => 'ctrl', ctrl => 'ctrl', option => 'alt', alt => 'alt', hyper => 'hyper', function => 'fn', fn => 'fn');
 my %keys = (
@@ -24,9 +25,6 @@ my %keys = (
   'left bracket' => '[', 'open bracket' => '[', 'right bracket' => ']', 'close bracket' => ']',
   backtick => '`', 'back tick' => '`', tick => '`', accent => '`', 'grave accent' => '`', grave => '`',
   zero => 0, one => 1, two => 2, three => 3, four => 4, five => 5, six => 6, seven => 7, eight => 8, nine => 9,
-  bee => 'b', be => 'b', see => 'c', sea => 'c', dee => 'd', ef => 'f', gee => 'g', aitch => 'h', eye => 'i', jay => 'j',
-  kay => 'k', el => 'l', em => 'm', en => 'n', oh => 'o', pee => 'p', pea => 'p', queue => 'q', cue => 'q', are => 'r',
-  es => 's', tea => 't', tee => 't', you => 'u', vee => 'v', 'double you' => 'w', ex => 'x', why => 'y', zee => 'z', zed => 'z',
 );
 $keys{$_} = $_ for 'a' .. 'z', 0 .. 9;
 $keys{"f$_"} = "f$_" for 1 .. 12;
@@ -34,6 +32,18 @@ my @tens = qw(zero one two three four five six seven eight nine ten eleven twelv
   seventeen eighteen nineteen twenty);
 my %number = map { $tens[$_] => $_ } 0 .. $#tens;
 my $number = join '|', '\d+', sort { length $b <=> length $a } @tens;
+my @commands = qw(chord cord court go to toggle clear split right down pane panes number monitor laptop full screen
+  fullscreen minimize minimise zoom);
+
+sub vocab {
+  my %v = map { $_ => 1 } keys %mods, @tens, @commands, map { split / / } keys %keys;
+  return sort keys %v;
+}
+
+if (@ARGV && $ARGV[0] eq '--vocab') {
+  print "$_\n" for vocab();
+  exit;
+}
 
 my $mod = join '|', sort { length $b <=> length $a } keys %mods;
 my $key = join '|', map { s/ /[\\s-]+/gr } sort { length $b <=> length $a } keys %keys;
@@ -50,6 +60,14 @@ my $goto = qr/${sep}(?:too?$sep)?go[\s-]*to\b/i;
 my $chord = qr/$trigger(?:$goto[\s,:]*(?<app>[^.,!?;\n]*[^\s.,!?;\n])|$sep(?<clear>clear)\b|$sep(?<split>split)(?:$sep(?<splitdir>right|down))?\b|$sep(?:panes?|pains?)$sep(?:number$sep)?(?<panenum>$number)\b|$sep(?:panes?|pains?)$sep(?<paneop>full[\s-]*screen|zoom|minimi[sz]e)\b|${sep}toggle\b[\s,:]*(?<toggle>[^.,!?;\n]*[^\s.,!?;\n])|${sep}monitor$sep(?<monitor>[1-9]|one|two|three|four|five|six)\b|$sep(?<monitor>laptop)\b|(?<held>(?:$glued(?:$mod)(?:\b|(?=(?:$longkey)\b)))*)(?:$glued(?<named>$key)\b|\s*(?<symbol>$sym)))[.,!?;:]*/ix;
 my $unfinished = qr/$trigger(?:$sep(?:$mod)\b)*(?:$goto|${sep}monitor\b|${sep}toggle\b|$sep(?:panes?|pains?)\b)?[\s,]*\z/i;
 
+my %sounds;
+open my $table, '<', "$FindBin::RealBin/homophones.tsv" or die "homophones.tsv: $!";
+while (<$table>) {
+  chomp;
+  my ($word, $like) = split /\t/;
+  $sounds{$word} = [split /,/, $like];
+}
+
 local $/;
 my $s = <STDIN>;
 $s =~ s/^(\x01*)//;
@@ -57,6 +75,49 @@ my $pressed = $1;
 my @out;
 # The model usually turns a spoken "new line" into a line break, but sometimes leaves the words.
 $s =~ s/[\s,;:]*\bnew ?line\b[.,!?]*/\n/gi;
+
+# The model writes what it heard, which is often a different word that sounds the same ("pane too" for "pane two",
+# "shipped" for "shift"). From each trigger, the words up to the next line break are tried with the command words
+# pronounced like them, from bin/homophones.tsv (tools/homophones), keeping the words as written first. Only the words a
+# command then uses are swapped, so text after it stays as dictated.
+
+sub choices {
+  my $word = lc shift;
+  my @like = grep { $_ ne $word } @{$sounds{$word} // []};
+  return ($word, @like[0 .. min(2, $#like)]);
+}
+
+my @tok = split /([A-Za-z0-9']+)/, $s;
+for (my $i = 1; $i < @tok; $i += 2) {
+  my @starts = grep { /^(?:chord|cord|court)$/ } choices($tok[$i]);
+  next unless @starts;
+  my @words = ($i);
+  for (my $j = $i + 2; $j < @tok && @words < 7 && $tok[$j - 1] !~ /\n/; $j += 2) { push @words, $j }
+  my @options = (\@starts, map { [choices($tok[$_])] } @words[1 .. $#words]);
+  my @at = (0) x @words;
+  for (1 .. 1024) {
+    my @pick = map { $options[$_][$at[$_]] } 0 .. $#words;
+    my %swap = map { $words[$_] => $pick[$_] } 0 .. $#words;
+    my $window = join '', map { $swap{$_} // $tok[$_] } $i .. $words[-1];
+    if ($window =~ /^$chord/) {
+      # A "go to" or "toggle" name stays as dictated: bin/app matches names by sound itself.
+      my $name = $+{app} // $+{toggle} // '';
+      my $end = $+[0];
+      $end -= length($name) + length(substr($window, 0, $end) =~ /([.,!?;:]*)\z/ ? $1 : '') if length $name;
+      my $offset = 0;
+      for my $k ($i .. $words[-1]) {
+        last if $offset >= $end;
+        $tok[$k] = $swap{$k} if exists $swap{$k};
+        $offset += length($swap{$k} // $tok[$k]);
+      }
+      last;
+    }
+    my $k = $#at;
+    $k-- while $k >= 0 && ++$at[$k] > $#{$options[$k]} && !($at[$k] = 0);
+    last if $k < 0;
+  }
+}
+$s = join '', @tok;
 
 sub text {
   my @lines = split /\n/, shift, -1;
