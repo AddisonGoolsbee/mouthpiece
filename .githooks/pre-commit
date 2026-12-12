@@ -1,8 +1,14 @@
 #!/bin/bash
-# Runs the tests before every commit, and typechecks the app when its source is staged.
+# Runs the tests before every commit. Regenerates bin/homophones.tsv into the commit when the vocabulary (bin/phrase) or
+# its generator is staged, and typechecks the app when its source is.
 set -e
 cd "$(git rev-parse --show-toplevel)"
-if git diff --cached --name-only | grep -q '^app/'; then
+staged=$(git diff --cached --name-only)
+if grep -qxE 'bin/phrase|tools/homophones' <<<"$staged"; then
+  tools/homophones >/dev/null
+  git add bin/homophones.tsv
+fi
+if grep -q '^app/' <<<"$staged"; then
   swiftc -swift-version 5 -typecheck -F /System/Library/PrivateFrameworks app/main.swift
 fi
 test/run
