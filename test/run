@@ -36,7 +36,7 @@ case $1 in
     if [[ -n $window ]]; then
       echo "{\"tab\":\"$(cat "$HOME/windows/$window")\"}"
     else
-      echo "{\"focused_pane\":\"p-$focus\",\"windows\":$(ls "$HOME/windows" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))')}"
+      echo "{\"focused_terminal\":\"$focus\",\"windows\":$(ls "$HOME/windows" 2>/dev/null | jq -Rsc 'split("\n") | map(select(length > 0))')}"
     fi ;;
   ls) echo '{"spaces":[{"machine":null,"tabs":[{"id":"tb1","terminals":[{"pane":"p-t1","terminal":"t1"}]},{"id":"tb2","terminals":[{"pane":"p-t2","terminal":"t2"}]}]}]}' ;;
   do)
@@ -234,6 +234,7 @@ type_case "no space after Enter" "type:one.|key:enter|type:two." $'one.\\n\ntwo.
 type_case "chord then words" "press:cmd-shift-left|type:then push" 'Chord command shift left, then push'
 type_case "words after a chord go where focus moved" "press:cmd-shift-left|type:then push" \
   'Chord command shift left, then push' 'echo t2 >"$H/move-focus"'
+type_case "words go to a quick agent peek, which is no pane" "type:hello|key:enter" 'hello new line' 'echo peek-t9 >"$H/focus"'
 type_case "two chords in one phrase" "press:cmd-\`|key:ctrl-u|key:backspace" 'chord command backtick chord clear' \
   'printf abc >"$H/prompt"'
 type_case "chord held across phrases" "press:cmd-shift-right" $'Cord command \nshift, right?'
@@ -292,7 +293,7 @@ if [[ -x $ui ]] && commands=$(HOME=$real_home "$ui" commands 2>/dev/null); then
   args() { jq -c --arg n "$1" '[.[] | select(.name == $n) | .args[].name] | sort' <<<"$commands"; }
   check "herdr terminal.type args" '["terminal","text"]' "$(args terminal.type)"
   check "herdr terminal.send_key args" '["keys","terminal"]' "$(args terminal.send_key)"
-  check "herdr status has focused_pane" "true" "$(HOME=$real_home "$ui" status | jq 'has("focused_pane")')"
+  check "herdr status has focused_terminal" "true" "$(HOME=$real_home "$ui" status | jq 'has("focused_terminal")')"
   check "herdr ls has terminals" "true" "$(HOME=$real_home "$ui" ls | jq '[.spaces[].tabs[].terminals[] | has("pane") and has("terminal")] | all')"
 else
   echo "skipped Herdr checks: no herdr-ui here"

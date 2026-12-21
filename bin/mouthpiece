@@ -25,10 +25,9 @@ recorder() {
   echo "$pid"
 }
 
+# The terminal holding the keyboard, so a peek (Hyper+T) or float over a pane gets the words, not the pane under it.
 focused() {
-  local pane
-  pane=$("$ui" status | jq -r .focused_pane)
-  "$ui" ls | jq -r --arg p "$pane" '.spaces[].tabs[].terminals[] | select(.pane == $p) | .terminal'
+  "$ui" status | jq -r '.focused_terminal // empty'
 }
 
 # Claude Code takes an Enter that reaches it in the same read as a paste as a line break in the prompt, which happens
